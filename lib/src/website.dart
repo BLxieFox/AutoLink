@@ -1,0 +1,136 @@
+import 'dart:async';
+import 'dart:io';
+
+const defaultWebsite = 'https://www.baidu.com/';
+const defaultWebsites = [
+  defaultWebsite,
+  'https://www.163.com/',
+  'https://cp.cloudflare.com/generate_204',
+];
+const websiteInterval = Duration(seconds: 1);
+const websiteTimeout = Duration(milliseconds: 850);
+const websiteFailureRounds = 2;
+const recoveryTarget = Duration(seconds: 3);
+const maxWebsites = 5;
+
+Uri? parseWebsite(String input) {
+  final text = input.trim();
+  if (text.isEmpty || RegExp(r'[\s\x00-\x1f\x7f\\]').hasMatch(text)) {
+    return null;
+  }
+  final uri = Uri.tryParse(text.contains('://') ? text : 'https://$text');
+  if (uri == null ||
+      uri.scheme != 'https' ||
+      !RegExp(r'^[a-z0-9.-]+\.[a-z0-9.-]+$').hasMatch(uri.host) ||
+      uri.authority.contains('@') ||
+      uri.hasQuery ||
+      uri.hasFragment ||
+      uri.port < 1 ||
+      uri.port > 65535) {
+    return null;
+  }
+  return uri;
+}
+
+String websiteHostKey(Uri uri) => uri.host
+    .replaceFirst(RegExp(r'^www\.'), '')
+    .replaceFirst(RegExp(r'\.$'), '');
+
+List<Uri>? parseWebsiteList(Iterable<String> input) {
+  final targets = <Uri>[];
+  final hosts = <String>{};
+  for (final line in input) {
+    if (line.trim().isEmpty) continue;
+    final uri = parseWebsite(line);
+    if (uri == null || !hosts.add(websiteHostKey(uri))) return null;
+    targets.add(uri);
+    if (targets.length > maxWebsites) return null;
+  }
+  return targets.length >= 2 ? List.unmodifiable(targets) : null;
+}
+
+enum WebsiteOutcome {
+  success('可达', true),
+  httpError('可达 · 网站返回错误', true),
+  redirect('可达 · 站内跳转', true),
+  externalRedirect('不可达 · 出现站外跳转', false),
+  timeout('不可达 · 超时', false),
+  networkError('不可达 · DNS 或连接失败', false),
+  tlsError('不可达 · TLS 失败', false),
+  requestError('不可达 · 请求失败', false);
+
+  const WebsiteOutcome(this.label, this.reachable);
+  final String label;
+  final bool reachable;
+}
+
+class WebsiteResult {
+  const WebsiteResult(this.outcome, this.elapsed, {this.statusCode});
+  final WebsiteOutcome outcome;
+  final Duration elapsed;
+  final int? statusCode;
+  bool get reachable => outcome.reachable;
+  String get diagnostics => [
+    if (statusCode case final code?) 'HTTP $code',
+    '${elapsed.inMilliseconds} ms',
+  ].join(' · ');
+}
+
+abstract interface class WebsiteProbe {
+  Future<WebsiteResult> check(Uri target);
+}
+
+class HttpsWebsiteProbe implements WebsiteProbe {
+  const HttpsWebsiteProbe();
+
+  static WebsiteOutcome classify(Uri target, int code, String? location) {
+    if (code >= 200 && code < 300) return WebsiteOutcome.success;
+    if (code >= 300 && code < 400 && code != 304) {
+      final redirect = location == null ? null : Uri.tryParse(location);
+      final next = redirect == null ? null : target.resolveUri(redirect);
+      return next != null &&
+              next.scheme == target.scheme &&
+              next.port == target.port &&
+              !next.authority.contains('@') &&
+              (target.host == next.host || 'www.${target.host}' == next.host)
+          ? WebsiteOutcome.redirect
+          : WebsiteOutcome.externalRedirect;
+    }
+    return WebsiteOutcome.httpError;
+  }
+
+  @override
+  Future<WebsiteResult> check(Uri target) async {
+    final clock = Stopwatch()..start();
+    final client = HttpClient()
+      ..connectionTimeout = websiteTimeout
+      ..findProxy = (_) => 'DIRECT';
+    try {
+      return await (() async {
+        final request = await client.headUrl(target);
+        request.followRedirects = false;
+        request.headers.set(HttpHeaders.cacheControlHeader, 'no-cache');
+        final response = await request.close();
+        return WebsiteResult(
+          classify(
+            target,
+            response.statusCode,
+            response.headers.value(HttpHeaders.locationHeader),
+          ),
+          clock.elapsed,
+          statusCode: response.statusCode,
+        );
+      })().timeout(websiteTimeout);
+    } on TimeoutException {
+      return WebsiteResult(WebsiteOutcome.timeout, clock.elapsed);
+    } on TlsException {
+      return WebsiteResult(WebsiteOutcome.tlsError, clock.elapsed);
+    } on SocketException {
+      return WebsiteResult(WebsiteOutcome.networkError, clock.elapsed);
+    } catch (_) {
+      return WebsiteResult(WebsiteOutcome.requestError, clock.elapsed);
+    } finally {
+      client.close(force: true);
+    }
+  }
+}

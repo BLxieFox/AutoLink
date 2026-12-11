@@ -1,0 +1,292 @@
+import 'dart:typed_data';
+
+import 'package:autolink/src/app.dart';
+import 'package:autolink/src/controller.dart';
+import 'package:autolink/src/desktop.dart';
+import 'package:autolink/src/outages.dart';
+import 'package:autolink/src/srun.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import 'controller_test.dart' show MemoryStore, FakeNetwork, profile;
+import 'outages_test.dart' show MemoryOutages;
+import 'website_recovery_test.dart' show FakeWebsite, available;
+
+class _Desktop extends Desktop {
+  Uri? openedPortal;
+  @override
+  Future<bool> startupEnabled() async => false;
+
+  @override
+  Future<void> openPortal(Uri uri) async => openedPortal = uri;
+}
+
+class _WifiDesktop extends _Desktop {
+  final target = WifiConnection(
+    'test-adapter',
+    Uint8List.fromList('Campus Test'.codeUnits),
+    'test-profile',
+    97,
+  );
+  WifiConnection? connection;
+  int disconnects = 0, connects = 0;
+  @override
+  Future<WifiConnection?> currentWifi({String? interfaceId}) async =>
+      connection;
+  @override
+  Future<void> disconnectWifi(WifiConnection target) async {
+    disconnects++;
+    connection = null;
+  }
+
+  @override
+  Future<void> connectWifi(WifiConnection target) async {
+    connects++;
+    connection = target;
+  }
+}
+
+void main() {
+  testWidgets('queries outage count and details by local time range', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1160, 820);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final c = LinkController(
+      MemoryStore(profile),
+      FakeNetwork(),
+      poll: false,
+      outageStore: MemoryOutages([
+        NetworkOutage(DateTime(2026, 12, 11, 21)),
+        NetworkOutage(
+          DateTime(2026, 12, 11, 20),
+          recoveredAt: DateTime(2026, 12, 11, 20, 0, 3),
+        ),
+        NetworkOutage(DateTime(2026, 12, 11, 19, 59)),
+      ]),
+    );
+    addTearDown(c.dispose);
+    await c.initialize(checkOnLoad: false);
+    await tester.pumpWidget(AutoLinkApp(controller: c, desktop: _Desktop()));
+    await tester.pumpAndSettle();
+    expect(find.text('累计 3 次已记录异常'), findsOneWidget);
+    await tester.tap(find.text('异常统计'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('自定义时间段'));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const ValueKey('outage-start')),
+      '2026-12-11 20:00',
+    );
+    await tester.enterText(
+      find.byKey(const ValueKey('outage-end')),
+      '2026-12-11 19:00',
+    );
+    await tester.tap(find.text('查询'));
+    await tester.pumpAndSettle();
+    expect(find.text('结束时间必须晚于开始时间'), findsOneWidget);
+    await tester.enterText(
+      find.byKey(const ValueKey('outage-end')),
+      '2026-12-11 21:00',
+    );
+    await tester.tap(find.text('查询'));
+    await tester.pumpAndSettle();
+    expect(find.text('本时段异常 1 次'), findsOneWidget);
+    expect(find.text('判定断网 · 2026-12-11 20:00:00'), findsOneWidget);
+    expect(find.text('检测到恢复 · 2026-12-11 20:00:03'), findsOneWidget);
+    expect(find.text('判定断网 · 2026-12-11 21:00:00'), findsNothing);
+  });
+
+  testWidgets('dashboard updates website result on the fast timer', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1160, 820);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final web = FakeWebsite();
+    final c = LinkController(
+      MemoryStore(profile.copyWith(autoConnect: false)),
+      FakeNetwork(),
+      websiteProbe: web,
+      now: () => DateTime(2026, 12, 11, 15, 30, 20),
+    );
+    await c.initialize();
+    await tester.pumpWidget(AutoLinkApp(controller: c, desktop: _Desktop()));
+    await tester.pump();
+    expect(find.text('www.baidu.com'), findsOneWidget);
+    expect(find.text('不可达 · 超时'), findsNWidgets(3));
+    web.respond = (_) => available;
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pump();
+    expect(find.text('3 / 3 个网站可达'), findsOneWidget);
+    expect(find.text('可达'), findsNWidgets(3));
+    expect(find.textContaining('HTTP 200 · 30 ms'), findsWidgets);
+    expect(find.textContaining('上次检测 15:30:20'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+    c.dispose();
+  });
+
+  testWidgets('navigates dashboard, account dialog, settings and appearance', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1160, 820);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final c = LinkController(MemoryStore(profile), FakeNetwork(), poll: false);
+    addTearDown(c.dispose);
+    await c.initialize(checkOnLoad: false);
+    await tester.pumpWidget(AutoLinkApp(controller: c, desktop: _Desktop()));
+    await tester.pumpAndSettle();
+    expect(find.text('校园门户'), findsOneWidget);
+    await tester.tap(find.text('校园账号'));
+    await tester.pumpAndSettle();
+    expect(find.text('连接顺序'), findsOneWidget);
+    await tester.tap(find.text('添加账号'));
+    await tester.pumpAndSettle();
+    expect(find.text('添加校园账号'), findsOneWidget);
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('连接设置'));
+    await tester.pumpAndSettle();
+    expect(find.text('允许此 HTTP 门户自动登录'), findsOneWidget);
+    await tester.tap(find.text('外观主题'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('深色'));
+    await tester.pumpAndSettle();
+    expect(c.profile.appearance.mode, 'dark');
+    await tester.tap(find.text('诊断日志'));
+    await tester.pumpAndSettle();
+    expect(find.text('本机日志'), findsOneWidget);
+    expect(find.text('复制日志'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+  testWidgets(
+    'dashboard shows unsaved login identity and offers local logout',
+    (tester) async {
+      tester.view.physicalSize = const Size(1160, 820);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final network = FakeNetwork()
+        ..view = const PortalStatus(
+          PortalState.online,
+          ip: '10.1.2.3',
+          user: 'unsaved@isp',
+        );
+      final c = LinkController(MemoryStore(profile), network, poll: false);
+      addTearDown(c.dispose);
+      await c.initialize();
+      await tester.pumpWidget(AutoLinkApp(controller: c, desktop: _Desktop()));
+      await tester.pumpAndSettle();
+      expect(find.text('当前登录账号'), findsOneWidget);
+      expect(find.text('unsaved@isp'), findsOneWidget);
+      expect(find.text('未保存在 AutoLink'), findsOneWidget);
+      await tester.tap(find.text('退出当前登录'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('当前账号：unsaved@isp'), findsOneWidget);
+      expect(network.logouts, 0);
+    },
+  );
+  testWidgets('logout is actionable while the gateway reports offline', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1160, 820);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final network = FakeNetwork()..reachable = true;
+    final desktop = _Desktop();
+    final c = LinkController(
+      MemoryStore(profile.copyWith(accounts: [])),
+      network,
+      poll: false,
+      delay: (_) async {},
+    );
+    addTearDown(c.dispose);
+    await c.initialize();
+    await tester.pumpWidget(AutoLinkApp(controller: c, desktop: desktop));
+    await tester.pumpAndSettle();
+    expect(c.lastPortal?.state, PortalState.offline);
+
+    Future<void> clickLogout() async {
+      await tester.tap(find.text('退出当前登录'));
+      await tester.pumpAndSettle();
+      expect(find.text('退出当前校园网登录？'), findsOneWidget);
+      await tester.tap(find.text('退出校园网'));
+      await tester.pumpAndSettle();
+    }
+
+    await clickLogout();
+    expect(
+      find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.textContaining('门户未查到本机 IP 在此入口的在线记录，未发送退出请求'),
+      ),
+      findsOneWidget,
+    );
+    expect(network.logouts, 0);
+    expect(network.attempts, isEmpty);
+    expect(c.profile.autoConnect, false);
+    expect(desktop.openedPortal, isNull);
+    await tester.tap(find.text('打开官方门户'));
+    await tester.pumpAndSettle();
+    expect(desktop.openedPortal, Uri.parse(c.profile.portal));
+
+    // The displayed snapshot is offline, but a fresh check can now see an
+    // account logged in outside of the app, without a saved account/password.
+    network.view = const PortalStatus(
+      PortalState.online,
+      ip: '10.2.3.4',
+      user: 'visitor@isp',
+    );
+    expect(c.lastPortal?.state, PortalState.offline);
+    await clickLogout();
+    expect(network.logouts, 1);
+    expect(network.logoutTarget?.user, 'visitor@isp');
+    expect(find.text('已退出校园网，自动重连已暂停。'), findsOneWidget);
+  });
+  testWidgets(
+    'shows Windows SSID and offers both local reconnect and disconnect',
+    (tester) async {
+      tester.view.physicalSize = const Size(1160, 820);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final desktop = _WifiDesktop();
+      desktop.connection = desktop.target;
+      final network = FakeNetwork();
+      final c = LinkController(
+        MemoryStore(profile.copyWith(accounts: [])),
+        network,
+        poll: false,
+        delay: (_) async {},
+      );
+      addTearDown(c.dispose);
+      await c.initialize();
+      await tester.pumpWidget(AutoLinkApp(controller: c, desktop: desktop));
+      await tester.pumpAndSettle();
+      expect(find.text('当前 Wi-Fi'), findsOneWidget);
+      expect(find.textContaining('Campus Test · 信号 97%'), findsOneWidget);
+      await tester.tap(find.text('重连 Wi-Fi'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('重连'));
+      await tester.pumpAndSettle();
+      expect(desktop.disconnects, 1);
+      expect(desktop.connects, 1);
+      expect(c.profile.autoConnect, true);
+      await tester.tap(find.text('退出当前登录'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('断开本机 Wi-Fi'));
+      await tester.pumpAndSettle();
+      expect(desktop.disconnects, 2);
+      expect(desktop.connects, 1);
+      expect(c.profile.autoConnect, false);
+      expect(find.text('Windows 未连接 Wi-Fi'), findsOneWidget);
+      expect(network.logouts, 0);
+    },
+  );
+}
