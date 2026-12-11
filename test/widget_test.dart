@@ -92,7 +92,7 @@ void main() {
     expect(find.byType(GlassScene), findsOneWidget);
     await tester.tap(find.text('连接设置'));
     await tester.pumpAndSettle();
-    for (final title in ['监测模式', '深澜校园门户', '应用更新']) {
+    for (final title in ['游戏进程与悬浮窗', '深澜校园门户', '应用更新']) {
       final frame = find.ancestor(
         of: find.text(title),
         matching: find.byType(GlassFrame),
@@ -118,15 +118,18 @@ void main() {
     await tester.pumpWidget(AutoLinkApp(controller: c, desktop: _Desktop()));
     await tester.pumpAndSettle();
     expect(find.text('日常模式'), findsOneWidget);
+    expect(find.textContaining('当前：日常模式'), findsOneWidget);
+    await tester.tap(find.text('游戏模式'));
+    await tester.pumpAndSettle();
+    expect(c.monitorMode, MonitorMode.game);
+    expect(find.textContaining('当前：游戏模式'), findsOneWidget);
     await tester.tap(find.text('连接设置'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('选择游戏 EXE'));
     await tester.pumpAndSettle();
     expect(c.profile.modes.games, ['game.exe']);
     expect(find.text('game.exe'), findsOneWidget);
-    await tester.tap(find.text('游戏模式'));
-    await tester.pumpAndSettle();
-    expect(c.monitorMode, MonitorMode.game);
+    expect(find.byType(SegmentedButton<MonitorMode>), findsNothing);
     final overlay = find.text('流量悬浮窗');
     await tester.ensureVisible(overlay);
     await tester.tap(overlay);

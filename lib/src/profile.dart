@@ -147,6 +147,7 @@ enum SurfaceArea {
   sidebar,
   header,
   overview,
+  dashboardMode,
   wifi,
   websites,
   summary,

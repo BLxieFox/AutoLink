@@ -1285,14 +1285,6 @@ class _WorkspaceState extends State<Workspace> {
               ),
             ],
           ),
-          const SizedBox(height: 8),
-          AnimatedSwitcher(
-            duration: motion,
-            child: KeyedSubtree(
-              key: ValueKey(c.monitorMode),
-              child: modePill(),
-            ),
-          ),
           if (c.downloadMonitor != null &&
               (c.monitorMode == MonitorMode.daily ||
                   c.profile.modes.overlay)) ...[
@@ -1372,6 +1364,8 @@ class _WorkspaceState extends State<Workspace> {
   );
 
   List<Widget> overview(double gap) => [
+    dashboardMode(),
+    SizedBox(height: gap),
     hero(),
     SizedBox(height: gap),
     websiteCard(),
@@ -1968,27 +1962,28 @@ class _WorkspaceState extends State<Workspace> {
 
   String get _modeLabel => c.monitorMode == MonitorMode.game ? '游戏模式' : '日常模式';
 
-  Widget modePill() => pill(
-    c.gameTriggered ? '$_modeLabel · 游戏进程触发' : _modeLabel,
-    c.monitorMode == MonitorMode.game
-        ? Icons.sports_esports_outlined
-        : Icons.shield_outlined,
-  );
-
-  Future<bool> saveModes(ModeSettings modes) =>
-      save(c.profile.copyWith(modes: modes), appearanceOnly: true);
-
-  Widget modeSettings() {
+  Widget dashboardMode() {
     final modes = c.profile.modes;
+    final manualLabel = modes.manual == MonitorMode.daily ? '日常模式' : '游戏模式';
     return card(
-      area: SurfaceArea.monitorSettings,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
+      area: SurfaceArea.dashboardMode,
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+      child: Wrap(
+        alignment: WrapAlignment.spaceBetween,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        spacing: 14,
+        runSpacing: 8,
         children: [
-          section('监测模式', '当前：$_modeLabel${c.gameTriggered ? '（游戏进程触发）' : ''}'),
-          const SizedBox(height: 12),
-          Align(
-            alignment: Alignment.centerLeft,
+          section(
+            '监测模式',
+            c.gameTriggered
+                ? '当前：游戏模式（自动） · 游戏退出后恢复$manualLabel'
+                : c.monitorMode == MonitorMode.game
+                ? '当前：$_modeLabel · 不等待下载流量复核'
+                : '当前：$_modeLabel · 启用下载误报保护',
+          ),
+          SizedBox(
+            width: 242,
             child: SegmentedButton<MonitorMode>(
               segments: const [
                 ButtonSegment(
@@ -2008,18 +2003,26 @@ class _WorkspaceState extends State<Workspace> {
                   : null,
             ),
           ),
-          const SizedBox(height: 9),
-          Text(
-            '日常：高下载流量且网站全部超时时，额外复核一次。游戏：只按网站探测判定，不等待流量复核。',
-            style: TextStyle(
-              color: context.colors.onSurfaceVariant,
-              fontSize: 13,
-            ),
-          ),
-          const Divider(),
+        ],
+      ),
+    );
+  }
+
+  Future<bool> saveModes(ModeSettings modes) =>
+      save(c.profile.copyWith(modes: modes), appearanceOnly: true);
+
+  Widget modeSettings() {
+    final modes = c.profile.modes;
+    return card(
+      area: SurfaceArea.monitorSettings,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          section('游戏进程与悬浮窗', '在主页手动切换监测模式，在这里配置自动切换规则。'),
+          const SizedBox(height: 8),
           toggle(
             '启动游戏时自动切换',
-            '每秒检查一次本机进程；最后一个匹配游戏退出后恢复上面选择的手动模式。',
+            '每秒检查一次本机进程；最后一个匹配游戏退出后恢复主页选择的手动模式。',
             modes.autoGame,
             editable ? (v) => saveModes(modes.copyWith(autoGame: v)) : null,
           ),
@@ -2572,7 +2575,8 @@ class _WorkspaceState extends State<Workspace> {
     SurfaceArea.recentActivity: '主页 · 最近活动',
     SurfaceArea.accountList: '账号 · 连接顺序',
     SurfaceArea.accountHelp: '账号 · 使用说明',
-    SurfaceArea.monitorSettings: '设置 · 监测模式',
+    SurfaceArea.dashboardMode: '主页 · 监测模式',
+    SurfaceArea.monitorSettings: '设置 · 游戏进程与悬浮窗',
     SurfaceArea.portalSettings: '设置 · 深澜校园门户',
     SurfaceArea.recoverySettings: '设置 · 网站连通性与恢复',
     SurfaceArea.appUpdates: '设置 · 应用更新',
