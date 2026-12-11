@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import 'package:autolink/src/app.dart';
 import 'package:autolink/src/controller.dart';
 import 'package:autolink/src/desktop.dart';
+import 'package:autolink/src/glass.dart';
 import 'package:autolink/src/outages.dart';
 import 'package:autolink/src/profile.dart';
 import 'package:autolink/src/srun.dart';
@@ -15,6 +16,12 @@ import 'website_recovery_test.dart' show FakeWebsite, available;
 
 class _Desktop extends Desktop {
   Uri? openedPortal;
+  @override
+  Future<List<String>> runningExecutables() async => [
+    'explorer.exe',
+    'game-win64.exe',
+  ];
+
   @override
   Future<String?> pickGame() async => r'C:\Test\GAME.EXE';
 
@@ -51,6 +58,53 @@ class _WifiDesktop extends _Desktop {
 }
 
 void main() {
+  testWidgets('selects a running game and enables glass for the whole app', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1160, 820);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final c = LinkController(MemoryStore(profile), FakeNetwork(), poll: false);
+    addTearDown(c.dispose);
+    await c.initialize(checkOnLoad: false);
+    await tester.pumpWidget(AutoLinkApp(controller: c, desktop: _Desktop()));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('连接设置'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('扫描运行中进程'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'GAME');
+    await tester.pumpAndSettle();
+    expect(find.text('explorer.exe'), findsNothing);
+    await tester.tap(find.text('game-win64.exe'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('添加 1 个进程'));
+    await tester.pumpAndSettle();
+    expect(c.profile.modes.games, ['game-win64.exe']);
+    await tester.tap(find.text('外观主题'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('液态玻璃'));
+    await tester.pumpAndSettle();
+    expect(c.profile.appearance.liquidGlass, true);
+    expect(Profile.decode(c.profile.encode()).appearance.liquidGlass, true);
+    expect(c.profile.appearance.wallpaper, isEmpty);
+    expect(find.byType(GlassScene), findsOneWidget);
+    await tester.tap(find.text('连接设置'));
+    await tester.pumpAndSettle();
+    for (final title in ['监测模式', '深澜校园门户', '应用更新']) {
+      final frame = find.ancestor(
+        of: find.text(title),
+        matching: find.byType(GlassFrame),
+      );
+      final widget = tester.widget<GlassFrame>(frame.first);
+      expect(widget.liquid, true);
+      expect(widget.style.blur, greaterThan(0));
+      expect(widget.style.opacity, lessThan(1));
+    }
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('adds games, switches mode and changes a single surface', (
     tester,
   ) async {
@@ -207,6 +261,7 @@ void main() {
     expect(find.text('允许此 HTTP 门户自动登录'), findsOneWidget);
     await tester.tap(find.text('外观主题'));
     await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('深色'));
     await tester.tap(find.text('深色'));
     await tester.pumpAndSettle();
     expect(c.profile.appearance.mode, 'dark');

@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 
 import 'profile.dart';
 import 'traffic.dart';
+import 'updater.dart';
 
 class WifiConnection {
   const WifiConnection(this.id, this.ssidBytes, this.profile, this.signal);
@@ -34,12 +35,54 @@ class WifiConnection {
   };
 }
 
+class DesktopAppInfo {
+  const DesktopAppInfo(this.version, {required this.installed});
+  final ReleaseVersion version;
+  final bool installed;
+}
+
 class Desktop {
   static const channel = MethodChannel('autolink/desktop');
   Future<bool> startupEnabled() async =>
       await channel.invokeMethod<bool>('startupEnabled') ?? false;
   Future<void> setStartup(bool value) =>
       channel.invokeMethod<void>('setStartup', value);
+  Future<DesktopAppInfo> appInfo() async {
+    final info = await channel.invokeMapMethod<String, Object>('appInfo');
+    final version = ReleaseVersion.parse(info?['version'] as String? ?? '');
+    if (version == null) throw const FormatException('Invalid desktop version');
+    return DesktopAppInfo(version, installed: info?['installed'] == true);
+  }
+
+  Future<List<String>> runningExecutables() async {
+    final raw =
+        await channel.invokeListMethod<String>('runningExecutables') ?? [];
+    return raw.map(parseGameExecutable).whereType<String>().toSet().toList()
+      ..sort();
+  }
+
+  Future<void> installUpdate(ReleaseUpdate update, File file) async {
+    final info = await appInfo();
+    if (!info.installed ||
+        update.version.compareTo(info.version) <= 0 ||
+        !await update.verify(file)) {
+      throw const FormatException(
+        'Installer is not valid for this copy of AutoLink',
+      );
+    }
+    await Process.start(
+      file.path,
+      [
+        '/CLOSEAPPLICATIONS',
+        '/NORESTART',
+        '/DIR=${File(Platform.resolvedExecutable).parent.path}',
+      ],
+      mode: ProcessStartMode.detached,
+      workingDirectory: file.parent.path,
+    );
+    await channel.invokeMethod<void>('quit');
+  }
+
   Future<void> hide() => channel.invokeMethod<void>('hide');
   Future<bool> anyGameRunning(List<String> games) async =>
       await channel.invokeMethod<bool>('anyGameRunning', games) ?? false;

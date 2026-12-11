@@ -159,6 +159,7 @@ enum SurfaceArea {
   portalSettings,
   recoverySettings,
   windowsSettings,
+  appUpdates,
   wallpaperSettings,
   surfaceSettings,
   themeMode,
@@ -190,18 +191,25 @@ class Appearance {
     this.wallpaper = '',
     this.wallpaperShade = 0.18,
     this.animations = true,
+    this.liquidGlass = false,
     this.surfaces = const {},
   });
   final String mode;
   final int accent;
   final double radius;
-  final bool compact, animations;
+  final bool compact, animations, liquidGlass;
   final String wallpaper;
   final double wallpaperShade;
   final Map<SurfaceArea, SurfaceStyle> surfaces;
+  bool get hasGlassScene =>
+      liquidGlass ||
+      wallpaper.isNotEmpty ||
+      surfaces.values.any((style) => style.opacity < 1);
   SurfaceStyle styleOf(SurfaceArea area) =>
       surfaces[area] ??
-      (wallpaper.isEmpty
+      (liquidGlass
+          ? const SurfaceStyle(blur: 16, opacity: .64)
+          : wallpaper.isEmpty
           ? const SurfaceStyle(blur: 0, opacity: 1)
           : const SurfaceStyle());
   Appearance copyWith({
@@ -212,6 +220,7 @@ class Appearance {
     String? wallpaper,
     double? wallpaperShade,
     bool? animations,
+    bool? liquidGlass,
     Map<SurfaceArea, SurfaceStyle>? surfaces,
   }) => Appearance(
     mode: mode ?? this.mode,
@@ -221,6 +230,7 @@ class Appearance {
     wallpaper: wallpaper ?? this.wallpaper,
     wallpaperShade: wallpaperShade ?? this.wallpaperShade,
     animations: animations ?? this.animations,
+    liquidGlass: liquidGlass ?? this.liquidGlass,
     surfaces: surfaces == null ? this.surfaces : Map.unmodifiable(surfaces),
   );
   Map<String, Object> toJson() => {
@@ -231,6 +241,7 @@ class Appearance {
     'wallpaper': wallpaper,
     'wallpaperShade': wallpaperShade,
     'animations': animations,
+    'liquidGlass': liquidGlass,
     'surfaces': {
       for (final entry in surfaces.entries)
         entry.key.name: entry.value.toJson(),
@@ -245,6 +256,7 @@ class Appearance {
     wallpaperShade: ((data['wallpaperShade'] as num?)?.toDouble() ?? 0.18)
         .clamp(0, 1),
     animations: data['animations'] != false,
+    liquidGlass: data['liquidGlass'] == true,
     surfaces: Map.unmodifiable({
       for (final area in SurfaceArea.values)
         if ((data['surfaces'] as Map?)?[area.name]

@@ -61,13 +61,10 @@ std::wstring FromUtf8(const std::string& text) {
   return wide;
 }
 
-std::optional<bool> AnyGameRunning(const flutter::EncodableList& rules) {
-  std::vector<std::wstring> names;
-  for (const auto& item : rules) {
-    const auto* name = std::get_if<std::string>(&item);
-    if (name && !name->empty()) names.push_back(FromUtf8(*name));
-  }
-  if (names.empty()) return false;
+// Visit only matching processes in the current Windows session. No paths,
+// commands, or process IDs are returned to the Flutter application.
+template <class Accept, class Visit>
+std::optional<bool> VisitSessionProcesses(Accept accept, Visit visit) {
   DWORD own_session = 0;
   if (!ProcessIdToSessionId(GetCurrentProcessId(), &own_session)) return std::nullopt;
   const HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
@@ -77,16 +74,66 @@ std::optional<bool> AnyGameRunning(const flutter::EncodableList& rules) {
   entry.dwSize = sizeof(entry);
   for (BOOL found = Process32FirstW(snapshot, &entry); found;
        found = Process32NextW(snapshot, &entry)) {
-    for (const auto& name : names) {
-      if (CompareStringOrdinal(entry.szExeFile, -1, name.c_str(), -1, TRUE) != CSTR_EQUAL)
-        continue;
-      DWORD session = 0;
-      if (ProcessIdToSessionId(entry.th32ProcessID, &session) && session == own_session)
-        return true;
-    }
+    if (!accept(entry)) continue;
+    DWORD session = 0;
+    if (ProcessIdToSessionId(entry.th32ProcessID, &session) && session == own_session && visit(entry))
+      return true;
   }
   if (GetLastError() != ERROR_NO_MORE_FILES) return std::nullopt;
   return false;
+}
+
+std::optional<bool> AnyGameRunning(const flutter::EncodableList& rules) {
+  std::vector<std::wstring> names;
+  for (const auto& item : rules) {
+    const auto* name = std::get_if<std::string>(&item);
+    if (name && !name->empty()) names.push_back(FromUtf8(*name));
+  }
+  if (names.empty()) return false;
+  return VisitSessionProcesses([&](const PROCESSENTRY32W& entry) {
+    for (const auto& name : names) {
+      if (CompareStringOrdinal(entry.szExeFile, -1, name.c_str(), -1, TRUE) == CSTR_EQUAL)
+        return true;
+    }
+    return false;
+  }, [](const PROCESSENTRY32W&) { return true; });
+}
+
+void ListRunningExecutables(flutter::MethodResult<Value>& result) {
+  flutter::EncodableList names;
+  const auto complete = VisitSessionProcesses([](const PROCESSENTRY32W& entry) {
+    return entry.th32ProcessID != GetCurrentProcessId();
+  }, [&](const PROCESSENTRY32W& entry) {
+    names.emplace_back(Utf8FromUtf16(entry.szExeFile));
+    return false;
+  });
+  if (complete.has_value()) result.Success(Value(std::move(names)));
+  else result.Error("games", "Could not scan running processes.");
+}
+
+constexpr wchar_t kInstallKey[] =
+    L"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\{240F40A2-5F5C-42E9-9894-DA76C6496021}_is1";
+
+std::wstring RunningExecutable() {
+  std::wstring path(32768, L'\0');
+  const DWORD length = GetModuleFileNameW(nullptr, path.data(), static_cast<DWORD>(path.size()));
+  if (!length || length >= path.size()) return {};
+  path.resize(length);
+  return path;
+}
+
+bool IsInstalledInstance() {
+  wchar_t folder[32768]{};
+  DWORD bytes = sizeof(folder);
+  if (RegGetValueW(HKEY_CURRENT_USER, kInstallKey, L"InstallLocation",
+      RRF_RT_REG_SZ, nullptr, folder, &bytes) != ERROR_SUCCESS) return false;
+  std::wstring installed(folder);
+  if (installed.empty()) return false;
+  if (installed.back() != L'\\') installed += L'\\';
+  installed += L"autolink.exe";
+  const auto running = RunningExecutable();
+  return !running.empty() &&
+      CompareStringOrdinal(installed.c_str(), -1, running.c_str(), -1, TRUE) == CSTR_EQUAL;
 }
 
 void PickFile(HWND owner, bool game, flutter::MethodResult<Value>& result) {
@@ -159,12 +206,8 @@ HWND MakeTrafficOverlay() {
 }
 
 std::wstring StartupCommand() {
-  std::wstring path(32768, L'\0');
-  const DWORD length = GetModuleFileNameW(nullptr, path.data(),
-                                          static_cast<DWORD>(path.size()));
-  if (!length || length >= path.size()) return {};
-  path.resize(length);
-  return L"\"" + path + L"\" --hidden";
+  const auto path = RunningExecutable();
+  return path.empty() ? L"" : L"\"" + path + L"\" --hidden";
 }
 
 bool StartupEnabled() {
@@ -207,6 +250,14 @@ DesktopBridge::DesktopBridge(HWND window, flutter::BinaryMessenger* messenger)
     const auto& method = call.method_name();
     if (method == "downloadCounters") {
       ReadDownloadCounters(*result);
+    } else if (method == "runningExecutables") {
+      ListRunningExecutables(*result);
+    } else if (method == "appInfo") {
+      result->Success(Value(flutter::EncodableMap{
+        {Value("version"), Value(std::to_string(FLUTTER_VERSION_MAJOR) + "." +
+          std::to_string(FLUTTER_VERSION_MINOR) + "." + std::to_string(FLUTTER_VERSION_PATCH))},
+        {Value("installed"), Value(IsInstalledInstance())},
+      }));
     } else if (method == "anyGameRunning") {
       const auto* rules = call.arguments() ?
           std::get_if<flutter::EncodableList>(call.arguments()) : nullptr;

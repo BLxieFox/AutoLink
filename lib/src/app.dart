@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:io';
-import 'dart:ui' show ImageFilter;
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -10,6 +9,9 @@ import 'activity.dart';
 
 import 'controller.dart';
 import 'desktop.dart';
+import 'glass.dart';
+import 'process_picker.dart';
+import 'updater.dart';
 import 'outages.dart';
 import 'profile.dart';
 import 'website.dart';
@@ -40,6 +42,13 @@ class AutoLinkApp extends StatelessWidget {
               : const Color(0xffdce8e8),
         );
     final r = BorderRadius.circular(appearance.radius * .58);
+    final glass = appearance.liquidGlass;
+    final tint = palette.primary.withValues(alpha: dark ? .76 : .84);
+    final controlFill = palette.surface.withValues(alpha: dark ? .56 : .60);
+    final controlRim = Color.alphaBlend(
+      Colors.white.withValues(alpha: dark ? .19 : .65),
+      palette.outlineVariant,
+    );
     return ThemeData(
       useMaterial3: true,
       colorScheme: palette,
@@ -53,6 +62,9 @@ class AutoLinkApp extends StatelessWidget {
           : VisualDensity.standard,
       filledButtonTheme: FilledButtonThemeData(
         style: FilledButton.styleFrom(
+          backgroundColor: glass ? tint : null,
+          foregroundColor: glass ? palette.onPrimary : null,
+          side: glass ? BorderSide(color: controlRim) : null,
           padding: const EdgeInsets.symmetric(horizontal: 19, vertical: 15),
           shape: RoundedRectangleBorder(borderRadius: r),
         ),
@@ -60,7 +72,8 @@ class AutoLinkApp extends StatelessWidget {
       outlinedButtonTheme: OutlinedButtonThemeData(
         style: OutlinedButton.styleFrom(
           padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 15),
-          side: BorderSide(color: palette.outlineVariant),
+          backgroundColor: glass ? controlFill : null,
+          side: BorderSide(color: glass ? controlRim : palette.outlineVariant),
           shape: RoundedRectangleBorder(borderRadius: r),
         ),
       ),
@@ -71,8 +84,45 @@ class AutoLinkApp extends StatelessWidget {
           borderSide: BorderSide(color: palette.outlineVariant),
         ),
         filled: true,
-        fillColor: palette.surface,
+        fillColor: glass ? controlFill : palette.surface,
       ),
+      chipTheme: glass
+          ? ChipThemeData(
+              backgroundColor: controlFill,
+              selectedColor: palette.primaryContainer.withValues(alpha: .78),
+              side: BorderSide(color: controlRim),
+            )
+          : null,
+      segmentedButtonTheme: glass
+          ? SegmentedButtonThemeData(
+              style: ButtonStyle(
+                backgroundColor: WidgetStateProperty.resolveWith(
+                  (states) => states.contains(WidgetState.selected)
+                      ? palette.primaryContainer.withValues(alpha: .83)
+                      : controlFill,
+                ),
+                side: WidgetStatePropertyAll(BorderSide(color: controlRim)),
+              ),
+            )
+          : null,
+      dialogTheme: glass
+          ? DialogThemeData(
+              backgroundColor: palette.surface.withValues(alpha: .96),
+              shape: RoundedRectangleBorder(
+                borderRadius: r,
+                side: BorderSide(color: controlRim),
+              ),
+            )
+          : null,
+      popupMenuTheme: glass
+          ? PopupMenuThemeData(
+              color: palette.surface.withValues(alpha: .96),
+              shape: RoundedRectangleBorder(
+                borderRadius: r,
+                side: BorderSide(color: controlRim),
+              ),
+            )
+          : null,
       snackBarTheme: const SnackBarThemeData(
         behavior: SnackBarBehavior.floating,
       ),
@@ -140,6 +190,7 @@ class _WorkspaceState extends State<Workspace> {
   @override
   void initState() {
     super.initState();
+    unawaited(_loadAppInfo());
     unawaited(_loadStartup());
     unawaited(refreshWifi());
     if (c.poll) {
@@ -319,6 +370,13 @@ class _WorkspaceState extends State<Workspace> {
     '按时间查询断网次数、判定时间和检测到恢复的时间。',
   ];
 
+  DesktopAppInfo? _appInfo;
+  ReleaseUpdate? _availableUpdate;
+  bool _checkingUpdate = false, _installingUpdate = false;
+  double? _updateProgress;
+  String? _updateStatus;
+  final _updates = const ReleaseUpdateService();
+
   SurfaceArea _editedArea = SurfaceArea.sidebar;
   SurfaceStyle? _glassDraft;
   double? _shadeDraft;
@@ -335,7 +393,12 @@ class _WorkspaceState extends State<Workspace> {
     body: Stack(
       fit: StackFit.expand,
       children: [
-        if (c.profile.appearance.wallpaper.isNotEmpty) wallpaper(),
+        if (_hasGlassScene)
+          GlassScene(
+            appearance: c.profile.appearance,
+            shade: _shadeDraft ?? c.profile.appearance.wallpaperShade,
+            duration: _shadeDraft == null ? motion : Duration.zero,
+          ),
         workspaceLayout(),
       ],
     ),
@@ -468,36 +531,8 @@ class _WorkspaceState extends State<Workspace> {
     },
   );
 
-  Widget wallpaper() {
-    final look = c.profile.appearance;
-    return LayoutBuilder(
-      builder: (context, size) {
-        final pixels = MediaQuery.devicePixelRatioOf(context);
-        final decodeWidth = (size.maxWidth * pixels).round().clamp(1, 3840);
-        return Stack(
-          fit: StackFit.expand,
-          children: [
-            RepaintBoundary(
-              child: Image.file(
-                File(look.wallpaper),
-                key: ValueKey(look.wallpaper),
-                fit: BoxFit.cover,
-                cacheWidth: decodeWidth,
-                errorBuilder: (_, _, _) => const SizedBox.shrink(),
-                excludeFromSemantics: true,
-              ),
-            ),
-            AnimatedContainer(
-              duration: _shadeDraft != null ? Duration.zero : motion,
-              color: context.colors.surface.withValues(
-                alpha: _shadeDraft ?? look.wallpaperShade,
-              ),
-            ),
-          ],
-        );
-      },
-    );
-  }
+  bool get _hasGlassScene =>
+      c.profile.appearance.hasGlassScene || (_glassDraft?.opacity ?? 1) < 1;
 
   SurfaceStyle _surfaceStyle(SurfaceArea area) =>
       area == _editedArea && _glassDraft != null
@@ -508,16 +543,15 @@ class _WorkspaceState extends State<Workspace> {
       color.withValues(alpha: _surfaceStyle(area).opacity);
 
   Widget _frost(SurfaceArea area, Widget child, {double corners = 0}) {
-    final style = _surfaceStyle(area);
-    if (c.profile.appearance.wallpaper.isEmpty) return child;
-    // Keep each filter clipped to the actual panel rather than the whole screen.
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(corners),
-      child: BackdropFilter(
-        enabled: style.blur > 0 && style.opacity < 1,
-        filter: ImageFilter.blur(sigmaX: style.blur, sigmaY: style.blur),
-        child: child,
-      ),
+    // Always keep the same widget shape while tweaking sliders, so the
+    // pointer gesture survives crossing the fully opaque or zero-blur edge.
+    return GlassFrame(
+      style: _hasGlassScene
+          ? _surfaceStyle(area)
+          : const SurfaceStyle(blur: 0, opacity: 1),
+      radius: corners,
+      liquid: c.profile.appearance.liquidGlass,
+      child: child,
     );
   }
 
@@ -697,7 +731,9 @@ class _WorkspaceState extends State<Workspace> {
               Padding(
                 padding: const EdgeInsets.fromLTRB(20, 0, 12, 19),
                 child: Text(
-                  'WINDOWS 桌面版  /  v1.9',
+                  _appInfo == null
+                      ? 'WINDOWS 桌面版'
+                      : 'WINDOWS 桌面版  /  v${_appInfo!.version}',
                   style: TextStyle(
                     fontSize: 10,
                     color: palette.onSurfaceVariant,
@@ -2020,6 +2056,16 @@ class _WorkspaceState extends State<Workspace> {
             spacing: 8,
             runSpacing: 8,
             children: [
+              FilledButton.tonalIcon(
+                onPressed:
+                    editable &&
+                        !_choosingFile &&
+                        modes.games.length < maxGameRules
+                    ? scanGames
+                    : null,
+                icon: const Icon(Icons.manage_search_rounded),
+                label: const Text('扫描运行中进程'),
+              ),
               OutlinedButton.icon(
                 onPressed:
                     editable &&
@@ -2092,6 +2138,179 @@ class _WorkspaceState extends State<Workspace> {
     } else if (modes.games.length < maxGameRules) {
       await saveModes(modes.copyWith(games: [...modes.games, name]));
     }
+  }
+
+  Future<void> scanGames() async {
+    final existing = c.profile.modes.games.toSet();
+    final picked = await showDialog<List<String>>(
+      context: context,
+      builder: (_) => RunningProcessPicker(
+        scan: desktop.runningExecutables,
+        existing: existing,
+        limit: maxGameRules - existing.length,
+      ),
+    );
+    if (!mounted || !editable || picked == null || picked.isEmpty) return;
+    final modes = c.profile.modes;
+    final games = {...modes.games, ...picked}.take(maxGameRules).toList();
+    await saveModes(modes.copyWith(games: games));
+  }
+
+  Future<void> _loadAppInfo() async {
+    try {
+      final info = await desktop.appInfo();
+      if (mounted) setState(() => _appInfo = info);
+    } catch (_) {
+      // The connection monitor can still run when version discovery fails.
+    }
+  }
+
+  Future<void> _checkUpdates() async {
+    if (_checkingUpdate || _installingUpdate) return;
+    setState(() {
+      _checkingUpdate = true;
+      _updateStatus = '正在检查 GitHub 正式版本…';
+    });
+    try {
+      final info = _appInfo ?? await desktop.appInfo();
+      final release = await _updates.check(info.version);
+      if (!mounted) return;
+      setState(() {
+        _appInfo = info;
+        _availableUpdate = release;
+        _updateStatus = release == null
+            ? '已是最新正式版。'
+            : '可更新到 v${release.version}。';
+      });
+    } catch (_) {
+      if (mounted) {
+        setState(() {
+          _availableUpdate = null;
+          _updateStatus = '检查失败。请确认可以访问 GitHub，或打开发布页查看。';
+        });
+      }
+    } finally {
+      if (mounted) setState(() => _checkingUpdate = false);
+    }
+  }
+
+  Future<void> _installUpdate(ReleaseUpdate update) async {
+    if (_checkingUpdate || _installingUpdate || _appInfo?.installed != true) {
+      return;
+    }
+    final agreed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('更新到 v${update.version}？'),
+        content: const Text(
+          '下载并校验成功后，AutoLink 会退出并打开安装向导。更新期间监测和自动重连会暂停，建议结束游戏后再安装。现有账号和设置会保留。',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('稍后'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('下载并安装'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || agreed != true || _checkingUpdate || _installingUpdate) {
+      return;
+    }
+    setState(() {
+      _installingUpdate = true;
+      _updateProgress = 0;
+      _updateStatus = '正在下载并校验安装包…';
+    });
+    File? staged;
+    try {
+      staged = await _updates.download(
+        update,
+        onProgress: (v) {
+          if (mounted) setState(() => _updateProgress = v);
+        },
+      );
+      await desktop.installUpdate(update, staged);
+    } catch (_) {
+      if (staged != null) {
+        try {
+          await staged.delete();
+          await staged.parent.delete();
+        } catch (_) {
+          // The installer may already be open and holding the file.
+        }
+      }
+      if (mounted) {
+        setState(() {
+          _updateStatus = '下载、校验或启动安装失败。未通过校验的安装包不会运行，可以重试或从发布页手动更新。';
+          _installingUpdate = false;
+          _updateProgress = null;
+        });
+      }
+    }
+  }
+
+  Widget appUpdateSettings() {
+    final info = _appInfo;
+    final update = _availableUpdate;
+    final canAct = !_checkingUpdate && !_installingUpdate;
+    return card(
+      area: SurfaceArea.appUpdates,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          section(
+            '应用更新',
+            info == null
+                ? '从 GitHub 查询稳定版更新。'
+                : '当前 v${info.version} · ${info.installed ? '安装版支持应用内更新' : '便携版请从发布页手动更新'}',
+          ),
+          if (_updateStatus case final status?)
+            Padding(
+              padding: const EdgeInsets.only(top: 10),
+              child: Text(status),
+            ),
+          if (_installingUpdate || _checkingUpdate)
+            Padding(
+              padding: const EdgeInsets.only(top: 10),
+              child: LinearProgressIndicator(
+                value: _installingUpdate ? _updateProgress : null,
+              ),
+            ),
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              OutlinedButton.icon(
+                onPressed: canAct ? _checkUpdates : null,
+                icon: const Icon(Icons.system_update_alt_rounded),
+                label: const Text('检查更新'),
+              ),
+              if (info?.installed == true && update != null)
+                FilledButton.icon(
+                  onPressed: canAct ? () => _installUpdate(update) : null,
+                  icon: const Icon(Icons.download_rounded),
+                  label: Text('安装 v${update.version}'),
+                ),
+              TextButton(
+                onPressed: () async {
+                  try {
+                    await desktop.openPortal(updateReleasesPage);
+                  } catch (_) {
+                    message('无法打开发布页。');
+                  }
+                },
+                child: const Text('打开 GitHub 发布页'),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
   }
 
   List<Widget> settings(double gap) {
@@ -2250,6 +2469,8 @@ class _WorkspaceState extends State<Workspace> {
           ],
         ),
       ),
+      SizedBox(height: gap),
+      appUpdateSettings(),
     ];
   }
 
@@ -2354,6 +2575,7 @@ class _WorkspaceState extends State<Workspace> {
     SurfaceArea.monitorSettings: '设置 · 监测模式',
     SurfaceArea.portalSettings: '设置 · 深澜校园门户',
     SurfaceArea.recoverySettings: '设置 · 网站连通性与恢复',
+    SurfaceArea.appUpdates: '设置 · 应用更新',
     SurfaceArea.windowsSettings: '设置 · Windows 集成',
     SurfaceArea.wallpaperSettings: '外观 · 背景壁纸',
     SurfaceArea.surfaceSettings: '外观 · 分区域外观',
@@ -2477,7 +2699,15 @@ class _WorkspaceState extends State<Workspace> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          section('分区域外观', '为各区域独立设置背景模糊和不透明度；不会降低文字和操作按钮的透明度。模糊需搭配壁纸。'),
+          section('分区域外观', '分别调整各区域的背景模糊和不透明度；文字保持清晰。没有壁纸时使用内置渐变。'),
+          toggle(
+            '液态玻璃',
+            '全局启用半透、折光边缘和柔和高光；独立设置过的区域仍保留原值。',
+            c.profile.appearance.liquidGlass,
+            editable
+                ? (v) => saveLook(c.profile.appearance.copyWith(liquidGlass: v))
+                : null,
+          ),
           const SizedBox(height: 12),
           DropdownButton<SurfaceArea>(
             isExpanded: true,
@@ -2529,7 +2759,7 @@ class _WorkspaceState extends State<Workspace> {
             ),
           ),
           const SizedBox(height: 9),
-          if (c.profile.appearance.wallpaper.isNotEmpty)
+          if (_hasGlassScene)
             _frost(
               _editedArea,
               Container(
