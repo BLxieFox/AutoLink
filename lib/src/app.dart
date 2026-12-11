@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'dart:io';
+import 'dart:ui' show ImageFilter;
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -317,127 +319,229 @@ class _WorkspaceState extends State<Workspace> {
     '按时间查询断网次数、判定时间和检测到恢复的时间。',
   ];
 
+  SurfaceArea _editedArea = SurfaceArea.sidebar;
+  SurfaceStyle? _glassDraft;
+  double? _shadeDraft;
+  bool _choosingFile = false;
+
+  Duration get motion =>
+      c.profile.appearance.animations &&
+          !MediaQuery.disableAnimationsOf(context)
+      ? const Duration(milliseconds: 190)
+      : Duration.zero;
+
   @override
   Widget build(BuildContext context) => Scaffold(
-    body: LayoutBuilder(
-      builder: (context, size) {
-        final narrow = size.maxWidth < 930;
-        final gap = c.profile.appearance.compact ? 13.0 : 20.0;
-        return Row(
-          children: [
-            sidebar(narrow),
-            Expanded(
-              child: Column(
-                children: [
-                  header(narrow),
-                  Expanded(
-                    child: Scrollbar(
+    body: Stack(
+      fit: StackFit.expand,
+      children: [
+        if (c.profile.appearance.wallpaper.isNotEmpty) wallpaper(),
+        workspaceLayout(),
+      ],
+    ),
+  );
+
+  Widget workspaceLayout() => LayoutBuilder(
+    builder: (context, size) {
+      final narrow = size.maxWidth < 930;
+      final gap = c.profile.appearance.compact ? 13.0 : 20.0;
+      return Row(
+        children: [
+          sidebar(narrow),
+          Expanded(
+            child: Column(
+              children: [
+                header(narrow),
+                Expanded(
+                  child: Scrollbar(
+                    controller: _scroll,
+                    child: SingleChildScrollView(
                       controller: _scroll,
-                      child: SingleChildScrollView(
-                        controller: _scroll,
-                        padding: EdgeInsets.fromLTRB(
-                          narrow ? 20 : 35,
-                          gap + 5,
-                          narrow ? 20 : 35,
-                          28,
-                        ),
-                        child: Center(
-                          child: ConstrainedBox(
-                            constraints: const BoxConstraints(maxWidth: 1200),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.stretch,
-                              children: [
-                                Wrap(
-                                  alignment: WrapAlignment.spaceBetween,
-                                  crossAxisAlignment: WrapCrossAlignment.center,
-                                  spacing: 12,
-                                  runSpacing: 14,
-                                  children: [
-                                    Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      children: [
-                                        Text(
-                                          names[page],
-                                          style: TextStyle(
-                                            fontSize: narrow ? 28 : 32,
-                                            fontWeight: FontWeight.w700,
-                                            letterSpacing: -.6,
-                                          ),
+                      padding: EdgeInsets.fromLTRB(
+                        narrow ? 20 : 35,
+                        gap + 5,
+                        narrow ? 20 : 35,
+                        28,
+                      ),
+                      child: Center(
+                        child: ConstrainedBox(
+                          constraints: const BoxConstraints(maxWidth: 1200),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              Wrap(
+                                alignment: WrapAlignment.spaceBetween,
+                                crossAxisAlignment: WrapCrossAlignment.center,
+                                spacing: 12,
+                                runSpacing: 14,
+                                children: [
+                                  Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        names[page],
+                                        style: TextStyle(
+                                          fontSize: narrow ? 28 : 32,
+                                          fontWeight: FontWeight.w700,
+                                          letterSpacing: -.6,
                                         ),
-                                        const SizedBox(height: 5),
-                                        Text(
-                                          subtitles[page],
-                                          style: TextStyle(
-                                            color:
-                                                context.colors.onSurfaceVariant,
-                                            fontSize: 13,
-                                          ),
+                                      ),
+                                      const SizedBox(height: 5),
+                                      Text(
+                                        subtitles[page],
+                                        style: TextStyle(
+                                          color:
+                                              context.colors.onSurfaceVariant,
+                                          fontSize: 13,
                                         ),
-                                      ],
+                                      ),
+                                    ],
+                                  ),
+                                  if (page == 0) dashboardActions(),
+                                  if (page == 1)
+                                    FilledButton.icon(
+                                      onPressed:
+                                          editable &&
+                                              c.profile.accounts.length < 12
+                                          ? () => editAccount()
+                                          : null,
+                                      icon: const Icon(Icons.add_rounded),
+                                      label: const Text('添加账号'),
                                     ),
-                                    if (page == 0) dashboardActions(),
-                                    if (page == 1)
-                                      FilledButton.icon(
-                                        onPressed:
-                                            editable &&
-                                                c.profile.accounts.length < 12
-                                            ? () => editAccount()
-                                            : null,
-                                        icon: const Icon(Icons.add_rounded),
-                                        label: const Text('添加账号'),
-                                      ),
-                                  ],
-                                ),
-                                SizedBox(height: gap),
-                                if (c.storageFailed) ...[
-                                  card(
-                                    child: Text(
-                                      '无法解密或读取现有配置。为避免覆盖数据，已停用保存和自动登录。',
-                                      style: TextStyle(
-                                        color: context.colors.error,
-                                      ),
+                                ],
+                              ),
+                              SizedBox(height: gap),
+                              if (c.storageFailed) ...[
+                                card(
+                                  area: SurfaceArea.storageNotice,
+                                  child: Text(
+                                    '无法解密或读取现有配置。为避免覆盖数据，已停用保存和自动登录。',
+                                    style: TextStyle(
+                                      color: context.colors.error,
                                     ),
                                   ),
-                                  SizedBox(height: gap),
-                                ],
-                                ...switch (page) {
-                                  1 => accounts(gap),
-                                  2 => settings(gap),
-                                  3 => appearance(gap),
-                                  4 => diagnostics(gap),
-                                  5 => outageStatistics(gap),
-                                  _ => overview(gap),
-                                },
+                                ),
+                                SizedBox(height: gap),
                               ],
-                            ),
+                              AnimatedSwitcher(
+                                duration: motion,
+                                layoutBuilder: (current, previous) =>
+                                    current ?? const SizedBox.shrink(),
+                                transitionBuilder: (child, curve) =>
+                                    FadeTransition(
+                                      opacity: curve,
+                                      child: SlideTransition(
+                                        position: Tween(
+                                          begin: const Offset(0, .008),
+                                          end: Offset.zero,
+                                        ).animate(curve),
+                                        child: child,
+                                      ),
+                                    ),
+                                child: Column(
+                                  key: ValueKey(page),
+                                  crossAxisAlignment:
+                                      CrossAxisAlignment.stretch,
+                                  children: switch (page) {
+                                    1 => accounts(gap),
+                                    2 => settings(gap),
+                                    3 => appearance(gap),
+                                    4 => diagnostics(gap),
+                                    5 => outageStatistics(gap),
+                                    _ => overview(gap),
+                                  },
+                                ),
+                              ),
+                            ],
                           ),
                         ),
                       ),
                     ),
                   ),
-                ],
+                ),
+              ],
+            ),
+          ),
+        ],
+      );
+    },
+  );
+
+  Widget wallpaper() {
+    final look = c.profile.appearance;
+    return LayoutBuilder(
+      builder: (context, size) {
+        final pixels = MediaQuery.devicePixelRatioOf(context);
+        final decodeWidth = (size.maxWidth * pixels).round().clamp(1, 3840);
+        return Stack(
+          fit: StackFit.expand,
+          children: [
+            RepaintBoundary(
+              child: Image.file(
+                File(look.wallpaper),
+                key: ValueKey(look.wallpaper),
+                fit: BoxFit.cover,
+                cacheWidth: decodeWidth,
+                errorBuilder: (_, _, _) => const SizedBox.shrink(),
+                excludeFromSemantics: true,
+              ),
+            ),
+            AnimatedContainer(
+              duration: _shadeDraft != null ? Duration.zero : motion,
+              color: context.colors.surface.withValues(
+                alpha: _shadeDraft ?? look.wallpaperShade,
               ),
             ),
           ],
         );
       },
-    ),
-  );
+    );
+  }
+
+  SurfaceStyle _surfaceStyle(SurfaceArea area) =>
+      area == _editedArea && _glassDraft != null
+      ? _glassDraft!
+      : c.profile.appearance.styleOf(area);
+
+  Color _surfaceColor(Color color, SurfaceArea area) =>
+      color.withValues(alpha: _surfaceStyle(area).opacity);
+
+  Widget _frost(SurfaceArea area, Widget child, {double corners = 0}) {
+    final style = _surfaceStyle(area);
+    if (c.profile.appearance.wallpaper.isEmpty) return child;
+    // Keep each filter clipped to the actual panel rather than the whole screen.
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(corners),
+      child: BackdropFilter(
+        enabled: style.blur > 0 && style.opacity < 1,
+        filter: ImageFilter.blur(sigmaX: style.blur, sigmaY: style.blur),
+        child: child,
+      ),
+    );
+  }
 
   bool get editable => c.ready && !c.saving && !c.storageFailed;
   double get radius => c.profile.appearance.radius;
-  Widget card({required Widget child, EdgeInsetsGeometry? padding}) =>
-      Container(
-        padding:
-            padding ?? EdgeInsets.all(c.profile.appearance.compact ? 15 : 22),
-        decoration: BoxDecoration(
-          color: context.colors.surface,
-          borderRadius: BorderRadius.circular(radius),
-          border: Border.all(color: context.colors.outlineVariant),
-        ),
-        child: Material(type: MaterialType.transparency, child: child),
-      );
+  Widget card({
+    required Widget child,
+    EdgeInsetsGeometry? padding,
+    required SurfaceArea area,
+  }) => _frost(
+    area,
+    AnimatedContainer(
+      duration: _glassDraft == null ? motion : Duration.zero,
+      padding:
+          padding ?? EdgeInsets.all(c.profile.appearance.compact ? 15 : 22),
+      decoration: BoxDecoration(
+        color: _surfaceColor(context.colors.surface, area),
+        borderRadius: BorderRadius.circular(radius),
+        border: Border.all(color: context.colors.outlineVariant),
+      ),
+      child: Material(type: MaterialType.transparency, child: child),
+    ),
+    corners: radius,
+  );
 
   Widget brandMark() => Container(
     width: 43,
@@ -451,193 +555,204 @@ class _WorkspaceState extends State<Workspace> {
 
   Widget sidebar(bool narrow) {
     final palette = context.colors;
-    return Container(
-      width: narrow ? 68 : 219,
-      decoration: BoxDecoration(
-        color: palette.surface,
-        border: Border(right: BorderSide(color: palette.outlineVariant)),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Padding(
-            padding: EdgeInsets.fromLTRB(
-              narrow ? 12 : 20,
-              21,
-              narrow ? 12 : 17,
-              24,
-            ),
-            child: Row(
-              children: [
-                brandMark(),
-                if (!narrow) ...[
-                  const SizedBox(width: 11),
-                  const Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          'AutoLink',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: 21,
-                            fontWeight: FontWeight.w800,
-                            letterSpacing: -.55,
-                          ),
-                        ),
-                        Text(
-                          '校园网连接助手',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(fontSize: 11),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-              ],
-            ),
-          ),
-          if (!narrow)
+    return _frost(
+      SurfaceArea.sidebar,
+      Container(
+        width: narrow ? 68 : 219,
+        decoration: BoxDecoration(
+          color: _surfaceColor(palette.surface, SurfaceArea.sidebar),
+          border: Border(right: BorderSide(color: palette.outlineVariant)),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
             Padding(
-              padding: const EdgeInsets.only(left: 22, bottom: 8),
-              child: Text(
-                '工作台',
-                style: TextStyle(
-                  color: palette.onSurfaceVariant,
-                  fontSize: 11,
-                  fontWeight: FontWeight.bold,
-                  letterSpacing: 1,
-                ),
+              padding: EdgeInsets.fromLTRB(
+                narrow ? 12 : 20,
+                21,
+                narrow ? 12 : 17,
+                24,
+              ),
+              child: Row(
+                children: [
+                  brandMark(),
+                  if (!narrow) ...[
+                    const SizedBox(width: 11),
+                    const Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'AutoLink',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 21,
+                              fontWeight: FontWeight.w800,
+                              letterSpacing: -.55,
+                            ),
+                          ),
+                          Text(
+                            '校园网连接助手',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(fontSize: 11),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ],
               ),
             ),
-          Expanded(
-            child: ListView(
-              padding: const EdgeInsets.symmetric(horizontal: 10),
-              children: [
-                for (var i = 0; i < names.length; i++)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 4),
-                    child: Tooltip(
-                      message: narrow ? names[i] : '',
-                      child: Semantics(
-                        button: true,
-                        selected: page == i,
-                        child: Material(
-                          color: page == i
-                              ? palette.primaryContainer
-                              : Colors.transparent,
-                          borderRadius: BorderRadius.circular(12),
-                          child: InkWell(
+            if (!narrow)
+              Padding(
+                padding: const EdgeInsets.only(left: 22, bottom: 8),
+                child: Text(
+                  '工作台',
+                  style: TextStyle(
+                    color: palette.onSurfaceVariant,
+                    fontSize: 11,
+                    fontWeight: FontWeight.bold,
+                    letterSpacing: 1,
+                  ),
+                ),
+              ),
+            Expanded(
+              child: ListView(
+                padding: const EdgeInsets.symmetric(horizontal: 10),
+                children: [
+                  for (var i = 0; i < names.length; i++)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 4),
+                      child: Tooltip(
+                        message: narrow ? names[i] : '',
+                        child: Semantics(
+                          button: true,
+                          selected: page == i,
+                          child: Material(
+                            color: page == i
+                                ? palette.primaryContainer
+                                : Colors.transparent,
                             borderRadius: BorderRadius.circular(12),
-                            onTap: () => go(i),
-                            child: SizedBox(
-                              height: 45,
-                              child: Row(
-                                mainAxisAlignment: narrow
-                                    ? MainAxisAlignment.center
-                                    : MainAxisAlignment.start,
-                                children: [
-                                  if (!narrow) const SizedBox(width: 13),
-                                  Icon(
-                                    icons[i],
-                                    size: 20,
-                                    color: page == i
-                                        ? palette.onPrimaryContainer
-                                        : palette.onSurfaceVariant,
-                                  ),
-                                  if (!narrow) ...[
-                                    const SizedBox(width: 12),
-                                    Text(
-                                      names[i],
-                                      style: TextStyle(
-                                        fontSize: 13,
-                                        fontWeight: page == i
-                                            ? FontWeight.w700
-                                            : FontWeight.w500,
-                                        color: page == i
-                                            ? palette.onPrimaryContainer
-                                            : palette.onSurface,
-                                      ),
+                            child: InkWell(
+                              borderRadius: BorderRadius.circular(12),
+                              onTap: () => go(i),
+                              child: SizedBox(
+                                height: 45,
+                                child: Row(
+                                  mainAxisAlignment: narrow
+                                      ? MainAxisAlignment.center
+                                      : MainAxisAlignment.start,
+                                  children: [
+                                    if (!narrow) const SizedBox(width: 13),
+                                    Icon(
+                                      icons[i],
+                                      size: 20,
+                                      color: page == i
+                                          ? palette.onPrimaryContainer
+                                          : palette.onSurfaceVariant,
                                     ),
+                                    if (!narrow) ...[
+                                      const SizedBox(width: 12),
+                                      Text(
+                                        names[i],
+                                        style: TextStyle(
+                                          fontSize: 13,
+                                          fontWeight: page == i
+                                              ? FontWeight.w700
+                                              : FontWeight.w500,
+                                          color: page == i
+                                              ? palette.onPrimaryContainer
+                                              : palette.onSurface,
+                                        ),
+                                      ),
+                                    ],
                                   ],
-                                ],
+                                ),
                               ),
                             ),
                           ),
                         ),
                       ),
                     ),
-                  ),
-              ],
-            ),
-          ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(10, 7, 10, 14),
-            child: narrow
-                ? IconButton(
-                    tooltip: '隐藏到托盘',
-                    onPressed: hide,
-                    icon: const Icon(Icons.unfold_less_rounded),
-                  )
-                : OutlinedButton.icon(
-                    onPressed: hide,
-                    icon: const Icon(Icons.unfold_less_rounded, size: 18),
-                    label: const Text('隐藏到托盘'),
-                  ),
-          ),
-          if (!narrow)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(20, 0, 12, 19),
-              child: Text(
-                'WINDOWS 桌面版  /  v1.3',
-                style: TextStyle(
-                  fontSize: 10,
-                  color: palette.onSurfaceVariant,
-                  fontWeight: FontWeight.w600,
-                  letterSpacing: .8,
-                ),
+                ],
               ),
             ),
-        ],
+            Padding(
+              padding: const EdgeInsets.fromLTRB(10, 7, 10, 14),
+              child: narrow
+                  ? IconButton(
+                      tooltip: '隐藏到托盘',
+                      onPressed: hide,
+                      icon: const Icon(Icons.unfold_less_rounded),
+                    )
+                  : OutlinedButton.icon(
+                      onPressed: hide,
+                      icon: const Icon(Icons.unfold_less_rounded, size: 18),
+                      label: const Text('隐藏到托盘'),
+                    ),
+            ),
+            if (!narrow)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 0, 12, 19),
+                child: Text(
+                  'WINDOWS 桌面版  /  v1.9',
+                  style: TextStyle(
+                    fontSize: 10,
+                    color: palette.onSurfaceVariant,
+                    fontWeight: FontWeight.w600,
+                    letterSpacing: .8,
+                  ),
+                ),
+              ),
+          ],
+        ),
       ),
     );
   }
 
-  Widget header(bool narrow) => Container(
-    height: 60,
-    padding: EdgeInsets.symmetric(horizontal: narrow ? 19 : 35),
-    decoration: BoxDecoration(
-      color: context.colors.surface,
-      border: Border(bottom: BorderSide(color: context.colors.outlineVariant)),
-    ),
-    child: Row(
-      children: [
-        if (!narrow) ...[
-          Text('工作台', style: TextStyle(color: context.colors.onSurfaceVariant)),
-          const Padding(
-            padding: EdgeInsets.symmetric(horizontal: 8),
-            child: Icon(Icons.chevron_right, size: 16),
+  Widget header(bool narrow) => _frost(
+    SurfaceArea.header,
+    Container(
+      height: 60,
+      padding: EdgeInsets.symmetric(horizontal: narrow ? 19 : 35),
+      decoration: BoxDecoration(
+        color: _surfaceColor(context.colors.surface, SurfaceArea.header),
+        border: Border(
+          bottom: BorderSide(color: context.colors.outlineVariant),
+        ),
+      ),
+      child: Row(
+        children: [
+          if (!narrow) ...[
+            Text(
+              '工作台',
+              style: TextStyle(color: context.colors.onSurfaceVariant),
+            ),
+            const Padding(
+              padding: EdgeInsets.symmetric(horizontal: 8),
+              child: Icon(Icons.chevron_right, size: 16),
+            ),
+          ],
+          Expanded(
+            child: Text(
+              names[page],
+              style: const TextStyle(fontWeight: FontWeight.w700),
+            ),
+          ),
+          if (!narrow && startup) ...[
+            pill('开机启动已登记', Icons.power_settings_new_rounded),
+            const SizedBox(width: 8),
+          ],
+          pill(
+            c.profile.autoConnect && !c.storageFailed ? '自动重连已开启' : '自动重连已暂停',
+            c.profile.autoConnect && !c.storageFailed
+                ? Icons.bolt_rounded
+                : Icons.pause_circle_outline,
           ),
         ],
-        Expanded(
-          child: Text(
-            names[page],
-            style: const TextStyle(fontWeight: FontWeight.w700),
-          ),
-        ),
-        if (!narrow && startup) ...[
-          pill('开机启动已登记', Icons.power_settings_new_rounded),
-          const SizedBox(width: 8),
-        ],
-        pill(
-          c.profile.autoConnect && !c.storageFailed ? '自动重连已开启' : '自动重连已暂停',
-          c.profile.autoConnect && !c.storageFailed
-              ? Icons.bolt_rounded
-              : Icons.pause_circle_outline,
-        ),
-      ],
+      ),
     ),
   );
 
@@ -821,6 +936,7 @@ class _WorkspaceState extends State<Workspace> {
         : '${logDate(range.start!)} 至 ${logDate(range.end!)}（不含结束时间）';
     return [
       card(
+        area: SurfaceArea.outageFilters,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -872,6 +988,7 @@ class _WorkspaceState extends State<Workspace> {
       ),
       SizedBox(height: gap),
       card(
+        area: SurfaceArea.outageEntries,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -918,6 +1035,7 @@ class _WorkspaceState extends State<Workspace> {
         .toList();
     return [
       card(
+        area: SurfaceArea.logFilters,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -979,6 +1097,7 @@ class _WorkspaceState extends State<Workspace> {
       ),
       SizedBox(height: gap),
       card(
+        area: SurfaceArea.logEntries,
         child: rows.isEmpty
             ? const Text('没有符合筛选条件的日志。')
             : Column(
@@ -1069,6 +1188,7 @@ class _WorkspaceState extends State<Workspace> {
         !c.busy &&
         !c.saving;
     return card(
+      area: SurfaceArea.wifi,
       child: Row(
         children: [
           Icon(
@@ -1113,6 +1233,7 @@ class _WorkspaceState extends State<Workspace> {
         ? '本轮全部不可达 · 正在复核'
         : '$up / ${targets.length} 个网站可达';
     return card(
+      area: SurfaceArea.websites,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -1128,7 +1249,17 @@ class _WorkspaceState extends State<Workspace> {
               ),
             ],
           ),
-          if (c.downloadMonitor != null) ...[
+          const SizedBox(height: 8),
+          AnimatedSwitcher(
+            duration: motion,
+            child: KeyedSubtree(
+              key: ValueKey(c.monitorMode),
+              child: modePill(),
+            ),
+          ),
+          if (c.downloadMonitor != null &&
+              (c.monitorMode == MonitorMode.daily ||
+                  c.profile.modes.overlay)) ...[
             const SizedBox(height: 6),
             Wrap(
               spacing: 14,
@@ -1142,7 +1273,14 @@ class _WorkspaceState extends State<Workspace> {
                   ),
                 ),
                 Text(
-                  '本次运行接收 ${formatDownload(c.downloadedThisSession)}',
+                  '实时上传 ${c.downloadTraffic == null ? '—' : formatDownload(c.downloadTraffic!.uploadBytesPerSecond, rate: true)}',
+                  style: TextStyle(
+                    color: colors.primary,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                Text(
+                  '本次已采样接收 ${formatDownload(c.downloadedThisSession)}',
                   style: TextStyle(color: colors.onSurfaceVariant),
                 ),
               ],
@@ -1205,6 +1343,7 @@ class _WorkspaceState extends State<Workspace> {
     wifiCard(),
     SizedBox(height: gap),
     card(
+      area: SurfaceArea.summary,
       child: Row(
         children: [
           Icon(Icons.query_stats_rounded, color: context.colors.primary),
@@ -1218,15 +1357,22 @@ class _WorkspaceState extends State<Workspace> {
     LayoutBuilder(
       builder: (_, box) {
         final metrics = [
-          metric(Icons.router_outlined, '校园门户', switch (c.lastPortal?.state) {
-            PortalState.online => '认证在线',
-            PortalState.offline =>
-              c.state == LinkState.unconfirmed ? '会话未确认' : '无在线记录',
-            PortalState.unavailable =>
-              c.lastPortal?.retryAfter != null ? '查询限频' : '会话未确认',
-            null => '等待检查',
-          }, PortalConfig.parse(c.profile.portal)?.uri.authority ?? '—'),
           metric(
+            SurfaceArea.portalStatus,
+            Icons.router_outlined,
+            '校园门户',
+            switch (c.lastPortal?.state) {
+              PortalState.online => '认证在线',
+              PortalState.offline =>
+                c.state == LinkState.unconfirmed ? '会话未确认' : '无在线记录',
+              PortalState.unavailable =>
+                c.lastPortal?.retryAfter != null ? '查询限频' : '会话未确认',
+              null => '等待检查',
+            },
+            PortalConfig.parse(c.profile.portal)?.uri.authority ?? '—',
+          ),
+          metric(
+            SurfaceArea.portalSchedule,
             Icons.schedule_rounded,
             '门户检查周期',
             '${c.profile.interval} 秒',
@@ -1253,6 +1399,7 @@ class _WorkspaceState extends State<Workspace> {
     ),
     SizedBox(height: gap),
     card(
+      area: SurfaceArea.recentActivity,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -1332,125 +1479,144 @@ class _WorkspaceState extends State<Workspace> {
     final start = accent.withSaturation(.40).withLightness(.13).toColor();
     final mint = accent.withSaturation(.68).withLightness(.86).toColor();
     return LayoutBuilder(
-      builder: (_, box) => Container(
-        clipBehavior: Clip.antiAlias,
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(radius + 3),
-          gradient: LinearGradient(
-            colors: [start, end],
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
+      builder: (_, box) => _frost(
+        SurfaceArea.overview,
+        AnimatedContainer(
+          duration: _glassDraft == null ? motion : Duration.zero,
+          clipBehavior: Clip.antiAlias,
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(radius + 3),
+            gradient: LinearGradient(
+              colors: [
+                _surfaceColor(start, SurfaceArea.overview),
+                _surfaceColor(end, SurfaceArea.overview),
+              ],
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+            ),
           ),
-        ),
-        child: Stack(
-          children: [
-            if (box.maxWidth >= 545)
-              Positioned(
-                right: 0,
-                top: 0,
-                bottom: 0,
-                width: box.maxWidth * .43,
-                child: IgnorePointer(
-                  child: CustomPaint(painter: _Signal(mint, icon)),
+          child: Stack(
+            children: [
+              if (box.maxWidth >= 545)
+                Positioned(
+                  right: 0,
+                  top: 0,
+                  bottom: 0,
+                  width: box.maxWidth * .43,
+                  child: IgnorePointer(
+                    child: CustomPaint(painter: _Signal(mint, icon)),
+                  ),
                 ),
-              ),
-            Padding(
-              padding: EdgeInsets.all(box.maxWidth < 545 ? 20 : 27),
-              child: ConstrainedBox(
-                constraints: BoxConstraints(
-                  maxWidth: box.maxWidth * (box.maxWidth < 545 ? 1 : .64),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Container(
-                          width: 7,
-                          height: 7,
-                          decoration: BoxDecoration(
-                            color: mint,
-                            shape: BoxShape.circle,
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        Flexible(
-                          child: Text(
-                            '连接状态  /  SRUN PORTAL',
-                            style: TextStyle(
+              Padding(
+                padding: EdgeInsets.all(box.maxWidth < 545 ? 20 : 27),
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(
+                    maxWidth: box.maxWidth * (box.maxWidth < 545 ? 1 : .64),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Container(
+                            width: 7,
+                            height: 7,
+                            decoration: BoxDecoration(
                               color: mint,
-                              fontSize: 11,
-                              fontWeight: FontWeight.w700,
-                              letterSpacing: 1.15,
+                              shape: BoxShape.circle,
                             ),
                           ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 13),
-                    Text(
-                      title,
-                      style: const TextStyle(
-                        fontSize: 32,
-                        color: Colors.white,
-                        fontWeight: FontWeight.w700,
-                        letterSpacing: -.4,
+                          const SizedBox(width: 8),
+                          Flexible(
+                            child: Text(
+                              '连接状态  /  SRUN PORTAL',
+                              style: TextStyle(
+                                color: mint,
+                                fontSize: 11,
+                                fontWeight: FontWeight.w700,
+                                letterSpacing: 1.15,
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
-                    ),
-                    const SizedBox(height: 7),
-                    Text(c.detail, style: TextStyle(fontSize: 13, color: mint)),
-                    const SizedBox(height: 17),
-                    if (c.currentIdentity case final identity?) ...[
+                      const SizedBox(height: 13),
+                      AnimatedSwitcher(
+                        duration: motion,
+                        layoutBuilder: (current, previous) => Stack(
+                          alignment: Alignment.centerLeft,
+                          children: [...previous, ?current],
+                        ),
+                        child: Text(
+                          title,
+                          key: ValueKey(title),
+                          style: const TextStyle(
+                            fontSize: 32,
+                            color: Colors.white,
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: -.4,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 7),
                       Text(
-                        '当前登录账号',
-                        style: TextStyle(
-                          color: mint,
-                          fontSize: 11,
-                          fontWeight: FontWeight.w600,
-                        ),
+                        c.detail,
+                        style: TextStyle(fontSize: 13, color: mint),
                       ),
-                      const SizedBox(height: 3),
-                      SelectableText(
-                        identity,
-                        maxLines: 2,
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontSize: 18,
-                          fontWeight: FontWeight.w700,
+                      const SizedBox(height: 17),
+                      if (c.currentIdentity case final identity?) ...[
+                        Text(
+                          '当前登录账号',
+                          style: TextStyle(
+                            color: mint,
+                            fontSize: 11,
+                            fontWeight: FontWeight.w600,
+                          ),
                         ),
-                      ),
-                      const SizedBox(height: 8),
-                    ],
-                    Wrap(
-                      spacing: 18,
-                      runSpacing: 10,
-                      children: [
-                        heroLabel(
-                          Icons.badge_outlined,
-                          c.currentIdentity != null
-                              ? (c.currentAccount == null
-                                    ? '未保存在 AutoLink'
-                                    : '已保存在 AutoLink')
-                              : (c.lastPortal?.state == PortalState.online
-                                    ? '门户未提供账号'
-                                    : '未确认在线账号'),
-                          mint,
+                        const SizedBox(height: 3),
+                        SelectableText(
+                          identity,
+                          maxLines: 2,
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 18,
+                            fontWeight: FontWeight.w700,
+                          ),
                         ),
-                        if (c.nextCheck != null)
+                        const SizedBox(height: 8),
+                      ],
+                      Wrap(
+                        spacing: 18,
+                        runSpacing: 10,
+                        children: [
                           heroLabel(
-                            Icons.schedule,
-                            '下次检查 ${time(c.nextCheck)}',
+                            Icons.badge_outlined,
+                            c.currentIdentity != null
+                                ? (c.currentAccount == null
+                                      ? '未保存在 AutoLink'
+                                      : '已保存在 AutoLink')
+                                : (c.lastPortal?.state == PortalState.online
+                                      ? '门户未提供账号'
+                                      : '未确认在线账号'),
                             mint,
                           ),
-                      ],
-                    ),
-                  ],
+                          if (c.nextCheck != null)
+                            heroLabel(
+                              Icons.schedule,
+                              '下次检查 ${time(c.nextCheck)}',
+                              mint,
+                            ),
+                        ],
+                      ),
+                    ],
+                  ),
                 ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
+        corners: radius + 3,
       ),
     );
   }
@@ -1470,44 +1636,50 @@ class _WorkspaceState extends State<Workspace> {
     ],
   );
 
-  Widget metric(IconData icon, String label, String value, String caption) =>
-      card(
-        padding: const EdgeInsets.fromLTRB(16, 14, 16, 13),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+  Widget metric(
+    SurfaceArea area,
+    IconData icon,
+    String label,
+    String value,
+    String caption,
+  ) => card(
+    area: area,
+    padding: const EdgeInsets.fromLTRB(16, 14, 16, 13),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
           children: [
-            Row(
-              children: [
-                Icon(icon, size: 17, color: context.colors.primary),
-                const SizedBox(width: 7),
-                Expanded(
-                  child: Text(
-                    label,
-                    style: TextStyle(
-                      color: context.colors.onSurfaceVariant,
-                      fontSize: 12,
-                    ),
-                  ),
+            Icon(icon, size: 17, color: context.colors.primary),
+            const SizedBox(width: 7),
+            Expanded(
+              child: Text(
+                label,
+                style: TextStyle(
+                  color: context.colors.onSurfaceVariant,
+                  fontSize: 12,
                 ),
-              ],
-            ),
-            const SizedBox(height: 7),
-            Text(
-              value,
-              style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w700),
-            ),
-            const SizedBox(height: 4),
-            Text(
-              caption,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                color: context.colors.onSurfaceVariant,
-                fontSize: 11,
               ),
             ),
           ],
         ),
-      );
+        const SizedBox(height: 7),
+        Text(
+          value,
+          style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w700),
+        ),
+        const SizedBox(height: 4),
+        Text(
+          caption,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(
+            color: context.colors.onSurfaceVariant,
+            fontSize: 11,
+          ),
+        ),
+      ],
+    ),
+  );
 
   Widget section(String title, String subtitle) => Column(
     crossAxisAlignment: CrossAxisAlignment.start,
@@ -1526,6 +1698,7 @@ class _WorkspaceState extends State<Workspace> {
 
   List<Widget> accounts(double gap) => [
     card(
+      area: SurfaceArea.accountList,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -1585,6 +1758,7 @@ class _WorkspaceState extends State<Workspace> {
     ),
     SizedBox(height: gap),
     card(
+      area: SurfaceArea.accountHelp,
       child: Row(
         children: [
           Icon(Icons.lock_outline, color: context.colors.primary),
@@ -1756,11 +1930,178 @@ class _WorkspaceState extends State<Workspace> {
     }
   }
 
+  String get _modeLabel => c.monitorMode == MonitorMode.game ? '游戏模式' : '日常模式';
+
+  Widget modePill() => pill(
+    c.gameTriggered ? '$_modeLabel · 游戏进程触发' : _modeLabel,
+    c.monitorMode == MonitorMode.game
+        ? Icons.sports_esports_outlined
+        : Icons.shield_outlined,
+  );
+
+  Future<bool> saveModes(ModeSettings modes) =>
+      save(c.profile.copyWith(modes: modes), appearanceOnly: true);
+
+  Widget modeSettings() {
+    final modes = c.profile.modes;
+    return card(
+      area: SurfaceArea.monitorSettings,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          section('监测模式', '当前：$_modeLabel${c.gameTriggered ? '（游戏进程触发）' : ''}'),
+          const SizedBox(height: 12),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: SegmentedButton<MonitorMode>(
+              segments: const [
+                ButtonSegment(
+                  value: MonitorMode.daily,
+                  icon: Icon(Icons.shield_outlined),
+                  label: Text('日常模式'),
+                ),
+                ButtonSegment(
+                  value: MonitorMode.game,
+                  icon: Icon(Icons.sports_esports_outlined),
+                  label: Text('游戏模式'),
+                ),
+              ],
+              selected: {modes.manual},
+              onSelectionChanged: editable
+                  ? (v) => saveModes(modes.copyWith(manual: v.single))
+                  : null,
+            ),
+          ),
+          const SizedBox(height: 9),
+          Text(
+            '日常：高下载流量且网站全部超时时，额外复核一次。游戏：只按网站探测判定，不等待流量复核。',
+            style: TextStyle(
+              color: context.colors.onSurfaceVariant,
+              fontSize: 13,
+            ),
+          ),
+          const Divider(),
+          toggle(
+            '启动游戏时自动切换',
+            '每秒检查一次本机进程；最后一个匹配游戏退出后恢复上面选择的手动模式。',
+            modes.autoGame,
+            editable ? (v) => saveModes(modes.copyWith(autoGame: v)) : null,
+          ),
+          Text(
+            '按 EXE 文件名匹配，不区分大小写；请添加游戏本体，而不是启动器。',
+            style: TextStyle(
+              color: context.colors.onSurfaceVariant,
+              fontSize: 12,
+            ),
+          ),
+          const SizedBox(height: 9),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              for (final name in modes.games)
+                InputChip(
+                  label: Text(name, overflow: TextOverflow.ellipsis),
+                  deleteButtonTooltipMessage: '移除 $name',
+                  onDeleted: editable
+                      ? () => saveModes(
+                          modes.copyWith(
+                            games: modes.games
+                                .where((game) => game != name)
+                                .toList(),
+                          ),
+                        )
+                      : null,
+                ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              OutlinedButton.icon(
+                onPressed:
+                    editable &&
+                        !_choosingFile &&
+                        modes.games.length < maxGameRules
+                    ? () => addGame(browse: true)
+                    : null,
+                icon: const Icon(Icons.folder_open_outlined),
+                label: const Text('选择游戏 EXE'),
+              ),
+              TextButton.icon(
+                onPressed:
+                    editable &&
+                        !_choosingFile &&
+                        modes.games.length < maxGameRules
+                    ? () => addGame(browse: false)
+                    : null,
+                icon: const Icon(Icons.edit_outlined),
+                label: const Text('手动输入进程名'),
+              ),
+            ],
+          ),
+          const Divider(),
+          toggle(
+            '流量悬浮窗',
+            '主屏右上角显示实时下载和上传；不抢焦点、不拦截点击。游戏模式下只显示，不用于断网判断。',
+            modes.overlay,
+            editable ? (v) => saveModes(modes.copyWith(overlay: v)) : null,
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<String?> _pickFile(Future<String?> Function() pick) async {
+    if (_choosingFile) return null;
+    setState(() => _choosingFile = true);
+    try {
+      return await pick();
+    } catch (_) {
+      message('无法打开系统文件选择器。');
+      return null;
+    } finally {
+      if (mounted) setState(() => _choosingFile = false);
+    }
+  }
+
+  Future<void> addGame({required bool browse}) async {
+    final input = browse
+        ? await _pickFile(desktop.pickGame)
+        : await showDialog<String>(
+            context: context,
+            builder: (ctx) => _InputDialog(
+              title: '添加游戏进程',
+              initial: '',
+              label: 'EXE 文件名',
+              hint: '示例：game.exe',
+              validate: (value) => parseGameExecutable(value ?? '') == null
+                  ? '请输入有效的 .exe 文件名'
+                  : null,
+            ),
+          );
+    if (!mounted || !editable || input == null) return;
+    final name = parseGameExecutable(input);
+    final modes = c.profile.modes;
+    if (name == null) {
+      message('请选择有效的 .exe 文件。');
+    } else if (modes.games.contains(name)) {
+      message('该游戏进程已添加。');
+    } else if (modes.games.length < maxGameRules) {
+      await saveModes(modes.copyWith(games: [...modes.games, name]));
+    }
+  }
+
   List<Widget> settings(double gap) {
     final p = c.profile;
     final config = PortalConfig.parse(p.portal);
     return [
+      modeSettings(),
+      SizedBox(height: gap),
       card(
+        area: SurfaceArea.portalSettings,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -1833,6 +2174,7 @@ class _WorkspaceState extends State<Workspace> {
       ),
       SizedBox(height: gap),
       card(
+        area: SurfaceArea.recoverySettings,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -1891,6 +2233,7 @@ class _WorkspaceState extends State<Workspace> {
       ),
       SizedBox(height: gap),
       card(
+        area: SurfaceArea.windowsSettings,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -1993,12 +2336,267 @@ class _WorkspaceState extends State<Workspace> {
     ],
   );
 
+  Future<bool> saveLook(Appearance value) =>
+      save(c.profile.copyWith(appearance: value), appearanceOnly: true);
+
+  static const _surfaceNames = {
+    SurfaceArea.sidebar: '导航侧栏',
+    SurfaceArea.header: '顶部栏',
+    SurfaceArea.overview: '主连接状态卡',
+    SurfaceArea.wifi: 'Wi-Fi 卡片',
+    SurfaceArea.websites: '网站与速率卡片',
+    SurfaceArea.summary: '主页 · 异常统计',
+    SurfaceArea.portalStatus: '主页 · 校园门户',
+    SurfaceArea.portalSchedule: '主页 · 门户检查周期',
+    SurfaceArea.recentActivity: '主页 · 最近活动',
+    SurfaceArea.accountList: '账号 · 连接顺序',
+    SurfaceArea.accountHelp: '账号 · 使用说明',
+    SurfaceArea.monitorSettings: '设置 · 监测模式',
+    SurfaceArea.portalSettings: '设置 · 深澜校园门户',
+    SurfaceArea.recoverySettings: '设置 · 网站连通性与恢复',
+    SurfaceArea.windowsSettings: '设置 · Windows 集成',
+    SurfaceArea.wallpaperSettings: '外观 · 背景壁纸',
+    SurfaceArea.surfaceSettings: '外观 · 分区域外观',
+    SurfaceArea.themeMode: '外观 · 显示模式',
+    SurfaceArea.themeColor: '外观 · 主题色',
+    SurfaceArea.themeLayout: '外观 · 界面细节',
+    SurfaceArea.logFilters: '日志 · 筛选与操作',
+    SurfaceArea.logEntries: '日志 · 记录列表',
+    SurfaceArea.outageFilters: '统计 · 时间范围',
+    SurfaceArea.outageEntries: '统计 · 异常明细',
+    SurfaceArea.storageNotice: '配置异常提示',
+  };
+
+  Future<void> changeWallpaper() async {
+    final path = await _pickFile(desktop.pickWallpaper);
+    if (path == null || !mounted || !editable) return;
+    try {
+      final stat = await File(path).stat();
+      if (stat.type != FileSystemEntityType.file ||
+          stat.size <= 0 ||
+          stat.size > 32 * 1024 * 1024) {
+        message('请选择小于 32 MiB 的本地图片。');
+        return;
+      }
+      if (mounted && editable) {
+        await saveLook(c.profile.appearance.copyWith(wallpaper: path));
+      }
+    } catch (_) {
+      message('无法读取这张图片。');
+    }
+  }
+
+  Widget wallpaperSettings() {
+    final look = c.profile.appearance;
+    final path = look.wallpaper;
+    final value = _shadeDraft ?? look.wallpaperShade;
+    return card(
+      area: SurfaceArea.wallpaperSettings,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          section('背景壁纸', '使用本地 JPG、PNG、WebP 或 BMP，自动铺满窗口。移动或删除图片后使用纯色背景。'),
+          const SizedBox(height: 12),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              OutlinedButton.icon(
+                onPressed: editable && !_choosingFile ? changeWallpaper : null,
+                icon: const Icon(Icons.wallpaper_outlined),
+                label: Text(path.isEmpty ? '选择壁纸' : '更换壁纸'),
+              ),
+              if (path.isNotEmpty)
+                TextButton(
+                  onPressed: editable
+                      ? () => saveLook(look.copyWith(wallpaper: ''))
+                      : null,
+                  child: const Text('清除壁纸'),
+                ),
+            ],
+          ),
+          if (path.isNotEmpty) ...[
+            Text(
+              path.split(RegExp(r'[/\\]')).last,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+            _styleSlider(
+              '壁纸遮罩',
+              value,
+              enabled: editable,
+              onChanged: (v) => setState(() => _shadeDraft = v),
+              onEnd: (v) async {
+                await saveLook(
+                  c.profile.appearance.copyWith(wallpaperShade: v),
+                );
+                if (mounted) setState(() => _shadeDraft = null);
+              },
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _styleSlider(
+    String title,
+    double value, {
+    double max = 1,
+    required bool enabled,
+    required ValueChanged<double> onChanged,
+    required ValueChanged<double> onEnd,
+  }) {
+    final label = max == 1
+        ? '${(value * 100).round()}%'
+        : '${value.round()} px';
+    return Row(
+      children: [
+        SizedBox(width: 72, child: Text(title)),
+        Expanded(
+          child: Slider(
+            value: value,
+            max: max,
+            divisions: max == 1 ? 100 : 30,
+            label: label,
+            semanticFormatterCallback: (_) => '$title $label',
+            onChanged: enabled ? onChanged : null,
+            onChangeEnd: enabled ? onEnd : null,
+          ),
+        ),
+        SizedBox(width: 52, child: Text(label, textAlign: TextAlign.end)),
+      ],
+    );
+  }
+
+  Widget glassSettings() {
+    final current = _surfaceStyle(_editedArea);
+    return card(
+      area: SurfaceArea.surfaceSettings,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          section('分区域外观', '为各区域独立设置背景模糊和不透明度；不会降低文字和操作按钮的透明度。模糊需搭配壁纸。'),
+          const SizedBox(height: 12),
+          DropdownButton<SurfaceArea>(
+            isExpanded: true,
+            menuMaxHeight: 420,
+            value: _editedArea,
+            items: [
+              for (final entry in _surfaceNames.entries)
+                DropdownMenuItem(
+                  value: entry.key,
+                  child: Text(entry.value, overflow: TextOverflow.ellipsis),
+                ),
+            ],
+            onChanged: editable
+                ? (area) {
+                    if (area != null) {
+                      setState(() {
+                        _editedArea = area;
+                        _glassDraft = null;
+                      });
+                    }
+                  }
+                : null,
+          ),
+          _styleSlider(
+            '模糊强度',
+            current.blur,
+            max: 30,
+            enabled: editable,
+            onChanged: (v) => setState(
+              () =>
+                  _glassDraft = SurfaceStyle(blur: v, opacity: current.opacity),
+            ),
+            onEnd: (v) => _saveGlass(
+              SurfaceStyle(
+                blur: v,
+                opacity: _surfaceStyle(_editedArea).opacity,
+              ),
+            ),
+          ),
+          _styleSlider(
+            '不透明度',
+            current.opacity,
+            enabled: editable,
+            onChanged: (v) => setState(
+              () => _glassDraft = SurfaceStyle(blur: current.blur, opacity: v),
+            ),
+            onEnd: (v) => _saveGlass(
+              SurfaceStyle(blur: _surfaceStyle(_editedArea).blur, opacity: v),
+            ),
+          ),
+          const SizedBox(height: 9),
+          if (c.profile.appearance.wallpaper.isNotEmpty)
+            _frost(
+              _editedArea,
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  vertical: 12,
+                  horizontal: 14,
+                ),
+                decoration: BoxDecoration(
+                  color: _surfaceColor(
+                    _editedArea == SurfaceArea.overview
+                        ? context.colors.inverseSurface
+                        : context.colors.surface,
+                    _editedArea,
+                  ),
+                  borderRadius: BorderRadius.circular(radius),
+                  border: Border.all(color: context.colors.outlineVariant),
+                ),
+                child: Text(
+                  '实时预览 · ${_surfaceNames[_editedArea]}',
+                  style: TextStyle(
+                    color: _editedArea == SurfaceArea.overview
+                        ? context.colors.onInverseSurface
+                        : context.colors.onSurface,
+                  ),
+                ),
+              ),
+              corners: radius,
+            ),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton(
+              onPressed:
+                  editable &&
+                      c.profile.appearance.surfaces.containsKey(_editedArea)
+                  ? () => _saveGlass(null)
+                  : null,
+              child: const Text('重置此区域'),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _saveGlass(SurfaceStyle? style) async {
+    final look = c.profile.appearance;
+    final values = {...look.surfaces};
+    if (style == null) {
+      values.remove(_editedArea);
+    } else {
+      values[_editedArea] = style;
+    }
+    await saveLook(look.copyWith(surfaces: values));
+    if (mounted) setState(() => _glassDraft = null);
+  }
+
   List<Widget> appearance(double gap) {
     final look = c.profile.appearance;
     final hex =
         '#${(look.accent & 0xffffff).toRadixString(16).padLeft(6, '0').toUpperCase()}';
     return [
+      wallpaperSettings(),
+      SizedBox(height: gap),
+      glassSettings(),
+      SizedBox(height: gap),
       card(
+        area: SurfaceArea.themeMode,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -2044,6 +2642,7 @@ class _WorkspaceState extends State<Workspace> {
       ),
       SizedBox(height: gap),
       card(
+        area: SurfaceArea.themeColor,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -2106,10 +2705,17 @@ class _WorkspaceState extends State<Workspace> {
       ),
       SizedBox(height: gap),
       card(
+        area: SurfaceArea.themeLayout,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            section('界面细节', '调整卡片圆角和内容密度。'),
+            section('界面细节', '调整卡片圆角、内容密度和动效。'),
+            toggle(
+              '界面动效',
+              '页面、状态和平滑过渡；始终遵守系统的减少动画设置。',
+              look.animations,
+              editable ? (v) => saveLook(look.copyWith(animations: v)) : null,
+            ),
             Row(
               children: [
                 const Text('卡片圆角'),

@@ -4,6 +4,7 @@ import 'package:autolink/src/app.dart';
 import 'package:autolink/src/controller.dart';
 import 'package:autolink/src/desktop.dart';
 import 'package:autolink/src/outages.dart';
+import 'package:autolink/src/profile.dart';
 import 'package:autolink/src/srun.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -14,6 +15,9 @@ import 'website_recovery_test.dart' show FakeWebsite, available;
 
 class _Desktop extends Desktop {
   Uri? openedPortal;
+  @override
+  Future<String?> pickGame() async => r'C:\Test\GAME.EXE';
+
   @override
   Future<bool> startupEnabled() async => false;
 
@@ -47,6 +51,54 @@ class _WifiDesktop extends _Desktop {
 }
 
 void main() {
+  testWidgets('adds games, switches mode and changes a single surface', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1160, 820);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final c = LinkController(MemoryStore(profile), FakeNetwork(), poll: false);
+    addTearDown(c.dispose);
+    await c.initialize(checkOnLoad: false);
+    await tester.pumpWidget(AutoLinkApp(controller: c, desktop: _Desktop()));
+    await tester.pumpAndSettle();
+    expect(find.text('日常模式'), findsOneWidget);
+    await tester.tap(find.text('连接设置'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('选择游戏 EXE'));
+    await tester.pumpAndSettle();
+    expect(c.profile.modes.games, ['game.exe']);
+    expect(find.text('game.exe'), findsOneWidget);
+    await tester.tap(find.text('游戏模式'));
+    await tester.pumpAndSettle();
+    expect(c.monitorMode, MonitorMode.game);
+    final overlay = find.text('流量悬浮窗');
+    await tester.ensureVisible(overlay);
+    await tester.tap(overlay);
+    await tester.pumpAndSettle();
+    expect(c.profile.modes.overlay, true);
+    await tester.tap(find.text('外观主题'));
+    await tester.pumpAndSettle();
+    final regions = find.byType(DropdownButton<SurfaceArea>);
+    await tester.tap(regions);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('顶部栏').last);
+    await tester.pumpAndSettle();
+    final opacities = find.widgetWithText(Row, '不透明度');
+    final opacity = find
+        .descendant(of: opacities, matching: find.byType(Slider))
+        .first;
+    await tester.tapAt(tester.getCenter(opacity));
+    await tester.pumpAndSettle();
+    expect(
+      c.profile.appearance.styleOf(SurfaceArea.header).opacity,
+      lessThan(1),
+    );
+    expect(c.profile.appearance.styleOf(SurfaceArea.sidebar).opacity, 1);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('queries outage count and details by local time range', (
     tester,
   ) async {

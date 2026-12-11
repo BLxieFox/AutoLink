@@ -61,6 +61,14 @@ class LinkController extends ChangeNotifier {
   bool downloadRechecking = false;
   bool get heavyDownload =>
       (downloadTraffic?.bytesPerSecond ?? 0) >= busyDownloadBytesPerSecond;
+  bool _gameRunning = false;
+  bool get gameTriggered => _gameRunning;
+  MonitorMode get monitorMode =>
+      _gameRunning ? MonitorMode.game : profile.modes.manual;
+  Timer? _gameTimer, _overlayTimer;
+  Future<void>? _gameFlight;
+  Future<DownloadTraffic?>? _trafficFlight;
+  int _gameGeneration = 0;
   Map<Uri, WebsiteResult> websiteResults = const {};
   DateTime? websiteCheckedAt, _outageDetectedAt;
   Duration? lastRecoveryTime;
@@ -291,6 +299,8 @@ class LinkController extends ChangeNotifier {
       ActivityKind.info,
       hiddenLaunch ? '启动方式：托盘静默启动' : '启动方式：打开主窗口',
     );
+    _syncGameRules();
+    _syncOverlay();
     _emit();
     if (checkOnLoad) {
       if (websiteProbe != null) unawaited(monitorWebsite());
@@ -326,7 +336,15 @@ class LinkController extends ChangeNotifier {
         _retryAfter = null;
       }
       final websiteChanged = !listEquals(next.websites, profile.websites);
+      final oldMode = monitorMode;
+      final oldSettings = profile.modes;
       profile = next;
+      if (oldSettings.autoGame != next.modes.autoGame ||
+          !listEquals(oldSettings.games, next.modes.games)) {
+        _syncGameRules();
+      }
+      _modeChanged(oldMode);
+      if (oldSettings.overlay != next.modes.overlay) _syncOverlay();
       if (websiteChanged) {
         ++_websiteRevision;
         websiteResults = const {};
@@ -340,7 +358,7 @@ class LinkController extends ChangeNotifier {
         if (poll) unawaited(monitorWebsite());
       }
       saved = true;
-      _log(affectsConnection ? '连接配置已保存' : '主题已保存');
+      _log(affectsConnection ? '连接配置已保存' : '本机偏好已保存');
       return true;
     } catch (_) {
       _log('配置保存失败，原设置未修改。', ActivityKind.warning);
@@ -355,6 +373,159 @@ class LinkController extends ChangeNotifier {
           unawaited(check());
         }
       }
+    }
+  }
+
+  void _syncGameRules() {
+    _gameTimer?.cancel();
+    ++_gameGeneration;
+    if (!profile.modes.autoGame || profile.modes.games.isEmpty) {
+      _gameRunning = false;
+      return;
+    }
+    if (!poll || desktop == null) return;
+    _gameTimer = Timer.periodic(
+      const Duration(seconds: 1),
+      (_) => unawaited(refreshGameMode()),
+    );
+    unawaited(refreshGameMode());
+  }
+
+  Future<void> refreshGameMode() async {
+    final system = desktop;
+    final settings = profile.modes;
+    if (_disposed ||
+        !ready ||
+        system == null ||
+        !settings.autoGame ||
+        settings.games.isEmpty) {
+      return;
+    }
+    final generation = _gameGeneration;
+    if (_gameFlight case final flight?) {
+      await flight;
+      if (!_disposed && generation != _gameGeneration) return;
+      // A scheduled lookup can share the current scan, but changed rules
+      // must be read immediately after it completes.
+      if (_lastScanGeneration == generation) return;
+      return refreshGameMode();
+    }
+    _lastScanGeneration = generation;
+    final flight = _scanGames(system, settings.games, generation);
+    _gameFlight = flight;
+    try {
+      await flight;
+    } finally {
+      _gameFlight = null;
+    }
+  }
+
+  int _lastScanGeneration = -1;
+
+  Future<void> _scanGames(
+    Desktop system,
+    List<String> games,
+    int generation,
+  ) async {
+    try {
+      final found = await system
+          .anyGameRunning(games)
+          .timeout(const Duration(milliseconds: 500));
+      if (_disposed || generation != _gameGeneration || _gameRunning == found) {
+        return;
+      }
+      final previous = monitorMode;
+      _gameRunning = found;
+      _modeChanged(previous);
+      _emit();
+    } catch (_) {
+      // A failed snapshot is not evidence that the game exited.
+    }
+  }
+
+  void _modeChanged(MonitorMode previous) {
+    final current = monitorMode;
+    if (current == previous) return;
+    final label = current == MonitorMode.game ? '游戏模式' : '日常模式';
+    _log(
+      '已切换到$label',
+      ActivityKind.info,
+      _gameRunning ? '已检测到游戏进程' : '按手动模式设置监测',
+    );
+    unawaited(_notifyMode(current));
+    if (current == MonitorMode.game && downloadRechecking) {
+      // Don't wait for a pending/ongoing daily-only long timeout. Preserve
+      // normal failed rounds and the current recovery/incident state.
+      downloadRechecking = false;
+      ++_websiteRevision;
+      _websiteFlight = null;
+      if (poll) unawaited(monitorWebsite());
+    }
+    if (current == MonitorMode.game && !profile.modes.overlay) {
+      downloadTraffic = null;
+    }
+    _syncOverlay();
+  }
+
+  Future<void> _notifyMode(MonitorMode mode) async {
+    try {
+      await desktop?.notifyMode(mode);
+    } catch (_) {
+      // A platform notification failure must not roll back the mode.
+    }
+  }
+
+  void _syncOverlay() {
+    _overlayTimer?.cancel();
+    if (_disposed || desktop == null) return;
+    if (!profile.modes.overlay) {
+      unawaited(_renderOverlay(null));
+      if (monitorMode == MonitorMode.game) downloadTraffic = null;
+      return;
+    }
+    unawaited(_renderOverlay(downloadTraffic));
+    if (poll && (monitorMode == MonitorMode.game || websiteProbe == null)) {
+      unawaited(_sampleOverlay());
+      _overlayTimer = Timer.periodic(
+        const Duration(seconds: 1),
+        (_) => unawaited(_sampleOverlay()),
+      );
+    }
+  }
+
+  Future<void> _sampleOverlay() async {
+    final traffic = await _sampleTraffic();
+    if (_disposed ||
+        !profile.modes.overlay ||
+        (monitorMode != MonitorMode.game && websiteProbe != null)) {
+      return;
+    }
+    _applyTraffic(traffic);
+    _emit();
+  }
+
+  void _applyTraffic(DownloadTraffic? traffic) {
+    downloadTraffic = traffic;
+    if (traffic != null) downloadedThisSession = traffic.sessionBytes;
+    if (profile.modes.overlay) unawaited(_renderOverlay(traffic));
+  }
+
+  Future<void> _renderOverlay(DownloadTraffic? traffic) async {
+    try {
+      await desktop?.showTrafficOverlay(
+        !profile.modes.overlay
+            ? null
+            : [
+                traffic == null
+                    ? '—'
+                    : formatDownload(traffic.bytesPerSecond, rate: true),
+                traffic == null
+                    ? '—'
+                    : formatDownload(traffic.uploadBytesPerSecond, rate: true),
+              ],
+      );
+    } catch (_) {
+      // Counter display never affects recovery decisions.
     }
   }
 
@@ -374,8 +545,9 @@ class LinkController extends ChangeNotifier {
     }
     final targets = websiteTargets;
     final revision = _websiteRevision;
-    final flight = _sample(targets, revision).whenComplete(() {
-      _websiteFlight = null;
+    late final Future<void> flight;
+    flight = _sample(targets, revision).whenComplete(() {
+      if (identical(_websiteFlight, flight)) _websiteFlight = null;
     });
     _websiteFlight = flight;
     await flight;
@@ -384,15 +556,16 @@ class LinkController extends ChangeNotifier {
   Future<void> _sample(List<Uri> targets, int revision) async {
     // Start every request before awaiting the round; a slow host never
     // serializes or extends the other hosts' individual deadlines.
-    final longer = downloadRechecking;
+    final daily = monitorMode == MonitorMode.daily;
+    final longer = daily && downloadRechecking;
     final timeout = longer ? downloadRecheckTimeout : websiteTimeout;
     final (results, traffic) = await (
       Future.wait(targets.map((target) => _probe(target, timeout))),
-      _sampleTraffic(),
+      daily ? _sampleTraffic() : Future<DownloadTraffic?>.value(),
     ).wait;
     if (_disposed || revision != _websiteRevision) return;
-    downloadTraffic = traffic;
-    if (traffic != null) downloadedThisSession = traffic.sessionBytes;
+    final useTraffic = daily && monitorMode == MonitorMode.daily;
+    if (useTraffic) _applyTraffic(traffic);
     downloadRechecking = false;
     final previous = websiteResults;
     websiteResults = Map.unmodifiable(Map.fromIterables(targets, results));
@@ -401,6 +574,7 @@ class LinkController extends ChangeNotifier {
     final wasOutage = websiteOutageConfirmed;
     internetReachable = reachable;
     final maybeCongested =
+        useTraffic &&
         heavyDownload &&
         results.every((result) => result.outcome == WebsiteOutcome.timeout);
     if (reachable) {
@@ -473,7 +647,13 @@ class LinkController extends ChangeNotifier {
     }
   }
 
-  Future<DownloadTraffic?> _sampleTraffic() async {
+  Future<DownloadTraffic?> _sampleTraffic() {
+    return _trafficFlight ??= _readTraffic().whenComplete(
+      () => _trafficFlight = null,
+    );
+  }
+
+  Future<DownloadTraffic?> _readTraffic() async {
     try {
       return await downloadMonitor?.sample();
     } catch (_) {
@@ -492,9 +672,10 @@ class LinkController extends ChangeNotifier {
   Future<void> monitorWebsite() async {
     if (_disposed || !ready || websiteProbe == null) return;
     _websiteTimer?.cancel();
+    final revision = _websiteRevision;
     final clock = Stopwatch()..start();
     await refreshWebsite();
-    if (_disposed) return;
+    if (_disposed || revision != _websiteRevision) return;
     if (poll) {
       final remaining = websiteInterval - clock.elapsed;
       const minimum = Duration(milliseconds: 20);
@@ -1213,6 +1394,8 @@ class LinkController extends ChangeNotifier {
     _disposed = true;
     _timer?.cancel();
     _websiteTimer?.cancel();
+    _gameTimer?.cancel();
+    _overlayTimer?.cancel();
     super.dispose();
   }
 }

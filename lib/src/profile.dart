@@ -84,39 +84,173 @@ class CampusAccount {
   );
 }
 
+enum MonitorMode { daily, game }
+
+const maxGameRules = 64;
+
+String? parseGameExecutable(String input) {
+  final name = input.trim().split(RegExp(r'[/\\]')).last.toLowerCase();
+  if (name.length > 255 ||
+      name.length <= 4 ||
+      !name.endsWith('.exe') ||
+      RegExp(r'[<>:"|?*\x00-\x1f]').hasMatch(name)) {
+    return null;
+  }
+  return name;
+}
+
+class ModeSettings {
+  const ModeSettings({
+    this.manual = MonitorMode.daily,
+    this.autoGame = true,
+    this.games = const [],
+    this.overlay = false,
+  });
+  final MonitorMode manual;
+  final bool autoGame, overlay;
+  final List<String> games;
+
+  ModeSettings copyWith({
+    MonitorMode? manual,
+    bool? autoGame,
+    bool? overlay,
+    List<String>? games,
+  }) => ModeSettings(
+    manual: manual ?? this.manual,
+    autoGame: autoGame ?? this.autoGame,
+    overlay: overlay ?? this.overlay,
+    games: games == null ? this.games : List.unmodifiable(games),
+  );
+
+  Map<String, Object> toJson() => {
+    'manual': manual.name,
+    'autoGame': autoGame,
+    'overlay': overlay,
+    'games': games,
+  };
+  factory ModeSettings.fromJson(Map<String, dynamic> data) => ModeSettings(
+    manual: data['manual'] == 'game' ? MonitorMode.game : MonitorMode.daily,
+    autoGame: data['autoGame'] != false,
+    overlay: data['overlay'] == true,
+    games: List.unmodifiable(
+      ((data['games'] as List?) ?? [])
+          .whereType<String>()
+          .map(parseGameExecutable)
+          .whereType<String>()
+          .toSet()
+          .take(maxGameRules),
+    ),
+  );
+}
+
+enum SurfaceArea {
+  sidebar,
+  header,
+  overview,
+  wifi,
+  websites,
+  summary,
+  portalStatus,
+  portalSchedule,
+  recentActivity,
+  accountList,
+  accountHelp,
+  monitorSettings,
+  portalSettings,
+  recoverySettings,
+  windowsSettings,
+  wallpaperSettings,
+  surfaceSettings,
+  themeMode,
+  themeColor,
+  themeLayout,
+  logFilters,
+  logEntries,
+  outageFilters,
+  outageEntries,
+  storageNotice,
+}
+
+class SurfaceStyle {
+  const SurfaceStyle({this.blur = 12, this.opacity = 0.88});
+  final double blur, opacity;
+  Map<String, Object> toJson() => {'blur': blur, 'opacity': opacity};
+  factory SurfaceStyle.fromJson(Map<String, dynamic> data) => SurfaceStyle(
+    blur: ((data['blur'] as num?)?.toDouble() ?? 12).clamp(0, 30),
+    opacity: ((data['opacity'] as num?)?.toDouble() ?? 0.88).clamp(0, 1),
+  );
+}
+
 class Appearance {
   const Appearance({
     this.mode = 'system',
     this.accent = 0xff147d6c,
     this.radius = 22,
     this.compact = false,
+    this.wallpaper = '',
+    this.wallpaperShade = 0.18,
+    this.animations = true,
+    this.surfaces = const {},
   });
   final String mode;
   final int accent;
   final double radius;
-  final bool compact;
+  final bool compact, animations;
+  final String wallpaper;
+  final double wallpaperShade;
+  final Map<SurfaceArea, SurfaceStyle> surfaces;
+  SurfaceStyle styleOf(SurfaceArea area) =>
+      surfaces[area] ??
+      (wallpaper.isEmpty
+          ? const SurfaceStyle(blur: 0, opacity: 1)
+          : const SurfaceStyle());
   Appearance copyWith({
     String? mode,
     int? accent,
     double? radius,
     bool? compact,
+    String? wallpaper,
+    double? wallpaperShade,
+    bool? animations,
+    Map<SurfaceArea, SurfaceStyle>? surfaces,
   }) => Appearance(
     mode: mode ?? this.mode,
     accent: accent ?? this.accent,
     radius: radius ?? this.radius,
     compact: compact ?? this.compact,
+    wallpaper: wallpaper ?? this.wallpaper,
+    wallpaperShade: wallpaperShade ?? this.wallpaperShade,
+    animations: animations ?? this.animations,
+    surfaces: surfaces == null ? this.surfaces : Map.unmodifiable(surfaces),
   );
   Map<String, Object> toJson() => {
     'mode': mode,
     'accent': accent,
     'radius': radius,
     'compact': compact,
+    'wallpaper': wallpaper,
+    'wallpaperShade': wallpaperShade,
+    'animations': animations,
+    'surfaces': {
+      for (final entry in surfaces.entries)
+        entry.key.name: entry.value.toJson(),
+    },
   };
   factory Appearance.fromJson(Map<String, dynamic> data) => Appearance(
     mode: data['mode'] as String? ?? 'system',
     accent: (data['accent'] as int? ?? 0xff147d6c) | 0xff000000,
     radius: ((data['radius'] as num?)?.toDouble() ?? 22).clamp(8, 32),
     compact: data['compact'] as bool? ?? false,
+    wallpaper: data['wallpaper'] as String? ?? '',
+    wallpaperShade: ((data['wallpaperShade'] as num?)?.toDouble() ?? 0.18)
+        .clamp(0, 1),
+    animations: data['animations'] != false,
+    surfaces: Map.unmodifiable({
+      for (final area in SurfaceArea.values)
+        if ((data['surfaces'] as Map?)?[area.name]
+            case final Map<String, dynamic> style)
+          area: SurfaceStyle.fromJson(style),
+    }),
   );
 }
 
@@ -132,6 +266,7 @@ class Profile {
     this.cooldown = 120,
     this.accounts = const [],
     this.appearance = const Appearance(),
+    this.modes = const ModeSettings(),
   });
   final String portal;
   final List<String> websites;
@@ -139,6 +274,7 @@ class Profile {
   final int interval, attempts, cooldown;
   final List<CampusAccount> accounts;
   final Appearance appearance;
+  final ModeSettings modes;
   Profile copyWith({
     String? portal,
     List<String>? websites,
@@ -150,6 +286,7 @@ class Profile {
     int? cooldown,
     List<CampusAccount>? accounts,
     Appearance? appearance,
+    ModeSettings? modes,
   }) => Profile(
     portal: portal ?? this.portal,
     websites: websites == null ? this.websites : List.unmodifiable(websites),
@@ -161,6 +298,7 @@ class Profile {
     cooldown: cooldown ?? this.cooldown,
     accounts: accounts ?? this.accounts,
     appearance: appearance ?? this.appearance,
+    modes: modes ?? this.modes,
   );
   String encode() => jsonEncode({
     'v': 1,
@@ -174,6 +312,7 @@ class Profile {
     'cooldown': cooldown,
     'accounts': accounts.map((a) => a.toJson()).toList(),
     'appearance': appearance.toJson(),
+    'modes': modes.toJson(),
   });
   static List<String> _loadWebsites(Map<String, dynamic> data) {
     final choices = data['websites'];
@@ -215,6 +354,9 @@ class Profile {
         (data['accounts'] as List).map(
           (a) => CampusAccount.fromJson(a as Map<String, dynamic>),
         ),
+      ),
+      modes: ModeSettings.fromJson(
+        data['modes'] as Map<String, dynamic>? ?? {},
       ),
       appearance: Appearance.fromJson(
         data['appearance'] as Map<String, dynamic>,

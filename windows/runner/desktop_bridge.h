@@ -10,6 +10,7 @@
 
 #include <memory>
 #include <optional>
+#include <string>
 
 inline constexpr wchar_t kAutoLinkWindowClass[] = L"AutoLink.Desktop.Window";
 inline constexpr UINT kActivateAutoLink = WM_APP + 31;
@@ -23,10 +24,12 @@ class DesktopBridge {
                                        LPARAM lparam);
 
  private:
+  bool UpdateOverlay(const std::string& down, const std::string& up);
   void AddTray();
   void ShowWindowAndFocus();
   void Quit();
   HWND window_;
+  HWND overlay_ = nullptr;
   UINT taskbar_created_;
   NOTIFYICONDATAW icon_{};
   bool has_tray_ = false;

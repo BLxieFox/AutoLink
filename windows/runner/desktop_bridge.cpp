@@ -7,11 +7,14 @@
 
 #include <flutter/standard_method_codec.h>
 #include <wincrypt.h>
+#include <commdlg.h>
+#include <tlhelp32.h>
 
 #include <string>
 #include <vector>
 
 #include "resource.h"
+#include "utils.h"
 #include "wifi_bridge.h"
 
 namespace {
@@ -40,9 +43,119 @@ void ReadDownloadCounters(flutter::MethodResult<Value>& result) {
     rows.emplace_back(flutter::EncodableList{
         Value(std::to_string(row.InterfaceLuid.Value)),
         Value(static_cast<int64_t>(row.InOctets)),
+        Value(static_cast<int64_t>(row.OutOctets)),
     });
   }
   result.Success(Value(std::move(rows)));
+}
+
+std::wstring FromUtf8(const std::string& text) {
+  if (text.empty() || text.size() > 32768) return {};
+  const auto length = static_cast<int>(text.size());
+  const int count = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS,
+                                       text.data(), length, nullptr, 0);
+  if (!count) return {};
+  std::wstring wide(count, L'\0');
+  MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text.data(), length,
+                     wide.data(), count);
+  return wide;
+}
+
+std::optional<bool> AnyGameRunning(const flutter::EncodableList& rules) {
+  std::vector<std::wstring> names;
+  for (const auto& item : rules) {
+    const auto* name = std::get_if<std::string>(&item);
+    if (name && !name->empty()) names.push_back(FromUtf8(*name));
+  }
+  if (names.empty()) return false;
+  DWORD own_session = 0;
+  if (!ProcessIdToSessionId(GetCurrentProcessId(), &own_session)) return std::nullopt;
+  const HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+  if (snapshot == INVALID_HANDLE_VALUE) return std::nullopt;
+  const std::unique_ptr<void, decltype(&CloseHandle)> handle(snapshot, &CloseHandle);
+  PROCESSENTRY32W entry{};
+  entry.dwSize = sizeof(entry);
+  for (BOOL found = Process32FirstW(snapshot, &entry); found;
+       found = Process32NextW(snapshot, &entry)) {
+    for (const auto& name : names) {
+      if (CompareStringOrdinal(entry.szExeFile, -1, name.c_str(), -1, TRUE) != CSTR_EQUAL)
+        continue;
+      DWORD session = 0;
+      if (ProcessIdToSessionId(entry.th32ProcessID, &session) && session == own_session)
+        return true;
+    }
+  }
+  if (GetLastError() != ERROR_NO_MORE_FILES) return std::nullopt;
+  return false;
+}
+
+void PickFile(HWND owner, bool game, flutter::MethodResult<Value>& result) {
+  std::wstring path(32768, L'\0');
+  OPENFILENAMEW dialog{};
+  dialog.lStructSize = sizeof(dialog);
+  dialog.hwndOwner = owner;
+  dialog.lpstrFilter = game ? L"Windows executables (*.exe)\0*.exe\0"
+      : L"Image files (*.jpg;*.jpeg;*.png;*.webp;*.bmp)\0*.jpg;*.jpeg;*.png;*.webp;*.bmp\0";
+  dialog.lpstrFile = path.data();
+  dialog.nMaxFile = static_cast<DWORD>(path.size());
+  dialog.Flags = OFN_EXPLORER | OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
+  if (GetOpenFileNameW(&dialog)) result.Success(Value(Utf8FromUtf16(path.c_str())));
+  else if (CommDlgExtendedError()) result.Error("picker", "Could not open the file picker.");
+  else result.Success();
+}
+
+constexpr wchar_t kOverlayClass[] = L"AutoLink.TrafficOverlay";
+
+LRESULT CALLBACK TrafficOverlayProc(HWND window, UINT message, WPARAM wparam,
+                                    LPARAM lparam) {
+  if (message == WM_NCHITTEST) return HTTRANSPARENT;
+  if (message == WM_MOUSEACTIVATE) return MA_NOACTIVATE;
+  if (message == WM_PAINT) {
+    PAINTSTRUCT paint{};
+    HDC dc = BeginPaint(window, &paint);
+    RECT rect{};
+    GetClientRect(window, &rect);
+    const auto dpi = static_cast<int>(GetDpiForWindow(window));
+    HBRUSH brush = CreateSolidBrush(RGB(16, 26, 38));
+    FillRect(dc, &rect, brush);
+    DeleteObject(brush);
+    const HFONT font = CreateFontW(-MulDiv(15, dpi, 96), 0, 0, 0, FW_SEMIBOLD,
+        FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
+        CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, L"Segoe UI");
+    const auto previous = font ? SelectObject(dc, font) : nullptr;
+    SetBkMode(dc, TRANSPARENT);
+    SetTextColor(dc, RGB(217, 250, 239));
+    wchar_t text[128]{};
+    GetWindowTextW(window, text, ARRAYSIZE(text));
+    rect.left += MulDiv(13, dpi, 96);
+    rect.top += MulDiv(8, dpi, 96);
+    DrawTextW(dc, text, -1, &rect, DT_LEFT | DT_NOPREFIX);
+    if (font) {
+      if (previous) SelectObject(dc, previous);
+      DeleteObject(font);
+    }
+    EndPaint(window, &paint);
+    return 0;
+  }
+  return DefWindowProcW(window, message, wparam, lparam);
+}
+
+HWND MakeTrafficOverlay() {
+  const auto instance = GetModuleHandleW(nullptr);
+  WNDCLASSW cls{};
+  cls.hInstance = instance;
+  cls.lpszClassName = kOverlayClass;
+  cls.lpfnWndProc = TrafficOverlayProc;
+  if (!RegisterClassW(&cls) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS)
+    return nullptr;
+  HWND overlay = CreateWindowExW(WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW |
+      WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOPMOST, kOverlayClass, L"",
+      WS_POPUP, 0, 0, 1, 1, nullptr, nullptr, instance, nullptr);
+  if (overlay && !SetLayeredWindowAttributes(overlay, 0, 230, LWA_ALPHA)) {
+    DestroyWindow(overlay);
+    return nullptr;
+  }
+  return overlay;
 }
 
 std::wstring StartupCommand() {
@@ -94,6 +207,43 @@ DesktopBridge::DesktopBridge(HWND window, flutter::BinaryMessenger* messenger)
     const auto& method = call.method_name();
     if (method == "downloadCounters") {
       ReadDownloadCounters(*result);
+    } else if (method == "anyGameRunning") {
+      const auto* rules = call.arguments() ?
+          std::get_if<flutter::EncodableList>(call.arguments()) : nullptr;
+      const auto running = rules && rules->size() <= 64 ? AnyGameRunning(*rules) : std::nullopt;
+      if (running.has_value()) result->Success(Value(*running));
+      else result->Error("games", "Could not check running processes.");
+    } else if (method == "notifyMode") {
+      const auto* game = call.arguments() ? std::get_if<bool>(call.arguments()) : nullptr;
+      if (game && has_tray_) {
+        NOTIFYICONDATAW notice{};
+        notice.cbSize = sizeof(notice);
+        notice.hWnd = window_;
+        notice.uID = icon_.uID;
+        notice.uFlags = NIF_INFO;
+        notice.dwInfoFlags = NIIF_INFO;
+        wcscpy_s(notice.szInfoTitle, L"AutoLink");
+        wcscpy_s(notice.szInfo, *game ? L"\u5DF2\u5207\u6362\u5230\u6E38\u620F\u6A21\u5F0F"
+            : L"\u5DF2\u5207\u6362\u5230\u65E5\u5E38\u6A21\u5F0F");
+        Shell_NotifyIconW(NIM_MODIFY, &notice);
+      }
+      result->Success();
+    } else if (method == "pickGame" || method == "pickWallpaper") {
+      PickFile(window_, method == "pickGame", *result);
+    } else if (method == "trafficOverlay") {
+      const auto* lines = call.arguments() ?
+          std::get_if<flutter::EncodableList>(call.arguments()) : nullptr;
+      if (!lines) {
+        if (overlay_) DestroyWindow(overlay_);
+        overlay_ = nullptr;
+        result->Success();
+        return;
+      }
+      const auto* down = lines->size() == 2 ? std::get_if<std::string>(&(*lines)[0]) : nullptr;
+      const auto* up = lines->size() == 2 ? std::get_if<std::string>(&(*lines)[1]) : nullptr;
+      if (!down || !up || down->size() > 32 || up->size() > 32 || !UpdateOverlay(*down, *up))
+        result->Error("overlay", "Could not update the traffic overlay.");
+      else result->Success();
     } else if (method == "startupEnabled") {
       result->Success(Value(StartupEnabled()));
     } else if (method == "setStartup") {
@@ -141,7 +291,38 @@ DesktopBridge::DesktopBridge(HWND window, flutter::BinaryMessenger* messenger)
 
 DesktopBridge::~DesktopBridge() {
   channel_->SetMethodCallHandler(nullptr);
+  if (overlay_) DestroyWindow(overlay_);
   if (has_tray_) Shell_NotifyIconW(NIM_DELETE, &icon_);
+}
+
+bool DesktopBridge::UpdateOverlay(const std::string& down, const std::string& up) {
+  if (!overlay_) overlay_ = MakeTrafficOverlay();
+  if (!overlay_) return false;
+  const auto text = L"\u2193  " + FromUtf8(down) + L"\r\n\u2191  " + FromUtf8(up);
+  wchar_t old_text[128]{};
+  GetWindowTextW(overlay_, old_text, ARRAYSIZE(old_text));
+  if (text != old_text) {
+    SetWindowTextW(overlay_, text.c_str());
+    InvalidateRect(overlay_, nullptr, FALSE);
+  }
+  const POINT origin{};
+  MONITORINFO info{};
+  info.cbSize = sizeof(info);
+  if (!GetMonitorInfoW(MonitorFromPoint(origin, MONITOR_DEFAULTTOPRIMARY), &info)) return false;
+  const int dpi = static_cast<int>(GetDpiForWindow(overlay_));
+  const int width = MulDiv(158, dpi, 96);
+  const int height = MulDiv(55, dpi, 96);
+  const int margin = MulDiv(14, dpi, 96);
+  const int left = info.rcWork.right - width - margin;
+  const int top = info.rcWork.top + margin;
+  RECT rect{};
+  GetWindowRect(overlay_, &rect);
+  if (!IsWindowVisible(overlay_) || rect.left != left || rect.top != top ||
+      rect.right - rect.left != width || rect.bottom - rect.top != height) {
+    return SetWindowPos(overlay_, HWND_TOPMOST, left, top, width, height,
+                        SWP_NOACTIVATE | SWP_SHOWWINDOW) != FALSE;
+  }
+  return true;
 }
 
 void DesktopBridge::AddTray() {

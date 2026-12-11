@@ -41,6 +41,15 @@ class Desktop {
   Future<void> setStartup(bool value) =>
       channel.invokeMethod<void>('setStartup', value);
   Future<void> hide() => channel.invokeMethod<void>('hide');
+  Future<bool> anyGameRunning(List<String> games) async =>
+      await channel.invokeMethod<bool>('anyGameRunning', games) ?? false;
+  Future<void> notifyMode(MonitorMode mode) =>
+      channel.invokeMethod<void>('notifyMode', mode == MonitorMode.game);
+  Future<String?> pickGame() => channel.invokeMethod<String>('pickGame');
+  Future<String?> pickWallpaper() =>
+      channel.invokeMethod<String>('pickWallpaper');
+  Future<void> showTrafficOverlay(List<String>? lines) =>
+      channel.invokeMethod<void>('trafficOverlay', lines);
   Future<void> openPortal(Uri uri) async {
     await Process.start('rundll32.exe', [
       'url.dll,FileProtocolHandler',
@@ -88,7 +97,10 @@ class WindowsDownloadMonitor implements DownloadMonitor {
         return null;
       }
       final rows = raw
-          .map((row) => AdapterCounter(row[0] as String, row[1] as int))
+          .map(
+            (row) =>
+                AdapterCounter(row[0] as String, row[1] as int, row[2] as int),
+          )
           .toList();
       return _meter.measure(rows, _clock.elapsed);
     } catch (_) {

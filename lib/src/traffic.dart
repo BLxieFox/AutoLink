@@ -1,12 +1,16 @@
 class AdapterCounter {
-  const AdapterCounter(this.id, this.receivedBytes);
+  const AdapterCounter(this.id, this.receivedBytes, [this.sentBytes = 0]);
   final String id;
-  final int receivedBytes;
+  final int receivedBytes, sentBytes;
 }
 
 class DownloadTraffic {
-  const DownloadTraffic(this.bytesPerSecond, this.sessionBytes);
-  final double bytesPerSecond;
+  const DownloadTraffic(
+    this.bytesPerSecond,
+    this.sessionBytes, {
+    this.uploadBytesPerSecond = 0,
+  });
+  final double bytesPerSecond, uploadBytesPerSecond;
   final int sessionBytes;
 }
 
@@ -17,7 +21,7 @@ abstract interface class DownloadMonitor {
 // Separate baselines prevent adapter switches and counter resets from being
 // mistaken for large downloads. Time comes from a monotonic stopwatch.
 class DownloadMeter {
-  Map<String, int> _previous = {};
+  Map<String, AdapterCounter> _previous = {};
   Duration? _at;
   int sessionBytes = 0;
 
@@ -27,7 +31,7 @@ class DownloadMeter {
   }
 
   DownloadTraffic? measure(List<AdapterCounter> counters, Duration at) {
-    final current = {for (final row in counters) row.id: row.receivedBytes};
+    final current = {for (final row in counters) row.id: row};
     final previous = _previous;
     final elapsed = _at == null ? Duration.zero : at - _at!;
     // Rapid manual refreshes must not turn a single packet into a rate spike.
@@ -36,15 +40,21 @@ class DownloadMeter {
     _at = at;
     if (current.isEmpty) return DownloadTraffic(0, sessionBytes);
     if (previous.isEmpty || elapsed > const Duration(seconds: 5)) return null;
-    var received = 0;
+    var received = 0, sent = 0;
     for (final row in current.entries) {
       final before = previous[row.key];
-      if (before != null && row.value >= before) received += row.value - before;
+      if (before == null) continue;
+      final input = row.value.receivedBytes - before.receivedBytes;
+      final output = row.value.sentBytes - before.sentBytes;
+      if (input >= 0) received += input;
+      if (output >= 0) sent += output;
     }
     sessionBytes += received;
     return DownloadTraffic(
       received * Duration.microsecondsPerSecond / elapsed.inMicroseconds,
       sessionBytes,
+      uploadBytesPerSecond:
+          sent * Duration.microsecondsPerSecond / elapsed.inMicroseconds,
     );
   }
 }
