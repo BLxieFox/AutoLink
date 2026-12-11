@@ -77,7 +77,7 @@ class WebsiteResult {
 }
 
 abstract interface class WebsiteProbe {
-  Future<WebsiteResult> check(Uri target);
+  Future<WebsiteResult> check(Uri target, {Duration timeout = websiteTimeout});
 }
 
 class HttpsWebsiteProbe implements WebsiteProbe {
@@ -100,11 +100,12 @@ class HttpsWebsiteProbe implements WebsiteProbe {
   }
 
   @override
-  Future<WebsiteResult> check(Uri target) async {
+  Future<WebsiteResult> check(
+    Uri target, {
+    Duration timeout = websiteTimeout,
+  }) async {
     final clock = Stopwatch()..start();
-    final client = HttpClient()
-      ..connectionTimeout = websiteTimeout
-      ..findProxy = (_) => 'DIRECT';
+    final client = HttpClient()..findProxy = (_) => 'DIRECT';
     try {
       return await (() async {
         final request = await client.headUrl(target);
@@ -120,7 +121,7 @@ class HttpsWebsiteProbe implements WebsiteProbe {
           clock.elapsed,
           statusCode: response.statusCode,
         );
-      })().timeout(websiteTimeout);
+      })().timeout(timeout);
     } on TimeoutException {
       return WebsiteResult(WebsiteOutcome.timeout, clock.elapsed);
     } on TlsException {

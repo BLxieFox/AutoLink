@@ -7,6 +7,7 @@ import 'desktop.dart';
 import 'outages.dart';
 import 'profile.dart';
 import 'srun.dart';
+import 'traffic.dart';
 import 'website.dart';
 
 enum LinkState {
@@ -38,6 +39,7 @@ class LinkController extends ChangeNotifier {
     this.outageStore,
     this.desktop,
     this.websiteProbe,
+    this.downloadMonitor,
   }) : _now = now ?? DateTime.now,
        _delay = delay ?? Future<void>.delayed;
   final ProfileStore store;
@@ -53,6 +55,12 @@ class LinkController extends ChangeNotifier {
   bool _outageReadFailed = false, _outageWriting = false, _outageDirty = false;
   final Desktop? desktop;
   final WebsiteProbe? websiteProbe;
+  final DownloadMonitor? downloadMonitor;
+  DownloadTraffic? downloadTraffic;
+  int downloadedThisSession = 0;
+  bool downloadRechecking = false;
+  bool get heavyDownload =>
+      (downloadTraffic?.bytesPerSecond ?? 0) >= busyDownloadBytesPerSecond;
   Map<Uri, WebsiteResult> websiteResults = const {};
   DateTime? websiteCheckedAt, _outageDetectedAt;
   Duration? lastRecoveryTime;
@@ -322,6 +330,7 @@ class LinkController extends ChangeNotifier {
       if (websiteChanged) {
         ++_websiteRevision;
         websiteResults = const {};
+        downloadRechecking = false;
         websiteCheckedAt = null;
         _outageDetectedAt = null;
         lastRecoveryTime = null;
@@ -375,19 +384,41 @@ class LinkController extends ChangeNotifier {
   Future<void> _sample(List<Uri> targets, int revision) async {
     // Start every request before awaiting the round; a slow host never
     // serializes or extends the other hosts' individual deadlines.
-    final results = await Future.wait(targets.map(_probe));
+    final longer = downloadRechecking;
+    final timeout = longer ? downloadRecheckTimeout : websiteTimeout;
+    final (results, traffic) = await (
+      Future.wait(targets.map((target) => _probe(target, timeout))),
+      _sampleTraffic(),
+    ).wait;
     if (_disposed || revision != _websiteRevision) return;
+    downloadTraffic = traffic;
+    if (traffic != null) downloadedThisSession = traffic.sessionBytes;
+    downloadRechecking = false;
     final previous = websiteResults;
     websiteResults = Map.unmodifiable(Map.fromIterables(targets, results));
     final checkedAt = websiteCheckedAt = _now();
     final reachable = anyWebsiteReachable;
     final wasOutage = websiteOutageConfirmed;
     internetReachable = reachable;
+    final maybeCongested =
+        heavyDownload &&
+        results.every((result) => result.outcome == WebsiteOutcome.timeout);
     if (reachable) {
       _websiteFailures = 0;
       _nextRecoveryCheck = null;
     } else if (!wasOutage) {
-      ++_websiteFailures;
+      if (!longer &&
+          maybeCongested &&
+          _websiteFailures == websiteFailureRounds - 1) {
+        downloadRechecking = true;
+        _log(
+          '下载流量较高，延长一次网站复核；暂不判定断网或重连',
+          ActivityKind.info,
+          '接收 ${formatDownload(traffic!.bytesPerSecond, rate: true)} · 复核限时 ${downloadRecheckTimeout.inMilliseconds} ms',
+        );
+      } else {
+        ++_websiteFailures;
+      }
     }
     _updateOutages(wasOutage: wasOutage, reachable: reachable, at: checkedAt);
     for (final MapEntry(key: target, value: result) in websiteResults.entries) {
@@ -396,8 +427,10 @@ class LinkController extends ChangeNotifier {
         continue;
       }
       _log(
-        '网站探测：${result.outcome.label}',
-        result.reachable ? ActivityKind.info : ActivityKind.warning,
+        maybeCongested ? '网站探测超时 · 下载流量较高' : '网站探测：${result.outcome.label}',
+        result.reachable || maybeCongested
+            ? ActivityKind.info
+            : ActivityKind.warning,
         'HTTPS HEAD · ${target.authority} · ${result.diagnostics}',
       );
     }
@@ -440,9 +473,17 @@ class LinkController extends ChangeNotifier {
     }
   }
 
-  Future<WebsiteResult> _probe(Uri uri) async {
+  Future<DownloadTraffic?> _sampleTraffic() async {
     try {
-      return await websiteProbe!.check(uri);
+      return await downloadMonitor?.sample();
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<WebsiteResult> _probe(Uri uri, Duration timeout) async {
+    try {
+      return await websiteProbe!.check(uri, timeout: timeout);
     } catch (_) {
       return const WebsiteResult(WebsiteOutcome.requestError, Duration.zero);
     }

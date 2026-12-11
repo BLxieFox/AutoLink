@@ -22,6 +22,7 @@ void main(List<String> arguments) {
     WindowsProfileStore(),
     network,
     desktop: desktop,
+    downloadMonitor: WindowsDownloadMonitor(),
     websiteProbe: const HttpsWebsiteProbe(),
     journal: LocalActivityStore(dataDirectory),
     outageStore: LocalOutageStore(dataDirectory),

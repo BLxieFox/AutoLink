@@ -12,6 +12,7 @@ import 'outages.dart';
 import 'profile.dart';
 import 'website.dart';
 import 'srun.dart';
+import 'traffic.dart';
 
 class AutoLinkApp extends StatelessWidget {
   const AutoLinkApp({
@@ -1106,6 +1107,8 @@ class _WorkspaceState extends State<Workspace> {
         ? '等待首次检测'
         : c.websiteOutageConfirmed
         ? '全部不可达 · 已判定断网'
+        : c.downloadRechecking
+        ? '下载流量较高 · 正在延长复核'
         : up == 0
         ? '本轮全部不可达 · 正在复核'
         : '$up / ${targets.length} 个网站可达';
@@ -1125,6 +1128,26 @@ class _WorkspaceState extends State<Workspace> {
               ),
             ],
           ),
+          if (c.downloadMonitor != null) ...[
+            const SizedBox(height: 6),
+            Wrap(
+              spacing: 14,
+              runSpacing: 4,
+              children: [
+                Text(
+                  '实时下载 ${c.downloadTraffic == null ? '—' : formatDownload(c.downloadTraffic!.bytesPerSecond, rate: true)}',
+                  style: TextStyle(
+                    color: colors.primary,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                Text(
+                  '本次运行接收 ${formatDownload(c.downloadedThisSession)}',
+                  style: TextStyle(color: colors.onSurfaceVariant),
+                ),
+              ],
+            ),
+          ],
           const SizedBox(height: 6),
           for (final target in targets)
             Padding(

@@ -1,3 +1,8 @@
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#include <iphlpapi.h>
+#include <netioapi.h>
+
 #include "desktop_bridge.h"
 
 #include <flutter/standard_method_codec.h>
@@ -14,6 +19,31 @@ constexpr UINT kTrayMessage = WM_APP + 32;
 constexpr wchar_t kRunKey[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 constexpr wchar_t kRunName[] = L"AutoLink";
 using Value = flutter::EncodableValue;
+
+void ReadDownloadCounters(flutter::MethodResult<Value>& result) {
+  MIB_IF_TABLE2* table = nullptr;
+  const auto error = GetIfTable2(&table);
+  if (error != NO_ERROR) {
+    result.Error("traffic_windows", "Could not read network interface counters.",
+                 Value(static_cast<int64_t>(error)));
+    return;
+  }
+  const std::unique_ptr<MIB_IF_TABLE2, decltype(&FreeMibTable)> data(table, &FreeMibTable);
+  flutter::EncodableList rows;
+  for (ULONG i = 0; i < table->NumEntries; ++i) {
+    const auto& row = table->Table[i];
+    if (row.OperStatus != IfOperStatusUp ||
+        !row.InterfaceAndOperStatusFlags.HardwareInterface ||
+        (row.Type != IF_TYPE_ETHERNET_CSMACD && row.Type != IF_TYPE_IEEE80211)) {
+      continue;
+    }
+    rows.emplace_back(flutter::EncodableList{
+        Value(std::to_string(row.InterfaceLuid.Value)),
+        Value(static_cast<int64_t>(row.InOctets)),
+    });
+  }
+  result.Success(Value(std::move(rows)));
+}
 
 std::wstring StartupCommand() {
   std::wstring path(32768, L'\0');
@@ -62,7 +92,9 @@ DesktopBridge::DesktopBridge(HWND window, flutter::BinaryMessenger* messenger)
   channel_->SetMethodCallHandler([this](const auto& call, auto result) {
     if (HandleWifiMethod(call, *result)) return;
     const auto& method = call.method_name();
-    if (method == "startupEnabled") {
+    if (method == "downloadCounters") {
+      ReadDownloadCounters(*result);
+    } else if (method == "startupEnabled") {
       result->Success(Value(StartupEnabled()));
     } else if (method == "setStartup") {
       const auto* enabled = call.arguments() ? std::get_if<bool>(call.arguments()) : nullptr;

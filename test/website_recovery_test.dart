@@ -21,8 +21,13 @@ const available = WebsiteResult(
 class FakeWebsite implements WebsiteProbe {
   FutureOr<WebsiteResult> Function(Uri) respond = (_) => failed;
   final targets = <String>[];
+  final timeouts = <Duration>[];
   @override
-  Future<WebsiteResult> check(Uri target) async {
+  Future<WebsiteResult> check(
+    Uri target, {
+    Duration timeout = websiteTimeout,
+  }) async {
+    timeouts.add(timeout);
     targets.add(target.host);
     return await respond(target);
   }

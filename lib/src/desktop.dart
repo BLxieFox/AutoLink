@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 
 import 'profile.dart';
+import 'traffic.dart';
 
 class WifiConnection {
   const WifiConnection(this.id, this.ssidBytes, this.profile, this.signal);
@@ -70,6 +71,31 @@ class Desktop {
       channel.setMethodCallHandler((call) async {
         if (call.method == 'checkNow') check();
       });
+}
+
+class WindowsDownloadMonitor implements DownloadMonitor {
+  final _clock = Stopwatch()..start();
+  final _meter = DownloadMeter();
+
+  @override
+  Future<DownloadTraffic?> sample() async {
+    try {
+      final raw = await Desktop.channel
+          .invokeListMethod<List<Object?>>('downloadCounters')
+          .timeout(const Duration(milliseconds: 150));
+      if (raw == null) {
+        _meter.resetBaseline();
+        return null;
+      }
+      final rows = raw
+          .map((row) => AdapterCounter(row[0] as String, row[1] as int))
+          .toList();
+      return _meter.measure(rows, _clock.elapsed);
+    } catch (_) {
+      _meter.resetBaseline();
+      return null;
+    }
+  }
 }
 
 abstract interface class ProfileStore {
