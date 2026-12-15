@@ -58,6 +58,43 @@ class _WifiDesktop extends _Desktop {
 }
 
 void main() {
+  testWidgets(
+    'glass dashboard stays composed and responsive without per-tile blur',
+    (tester) async {
+      tester.view.physicalSize = const Size(1280, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final glassProfile = profile.copyWith(
+        appearance: const Appearance(liquidGlass: true),
+      );
+      final c = LinkController(
+        MemoryStore(glassProfile),
+        FakeNetwork(),
+        poll: false,
+      );
+      addTearDown(c.dispose);
+      await c.initialize(checkOnLoad: false);
+      await tester.pumpWidget(AutoLinkApp(controller: c, desktop: _Desktop()));
+      await tester.pumpAndSettle();
+      expect(find.text('网站连通性'), findsOneWidget);
+      expect(find.text('当前 Wi-Fi'), findsOneWidget);
+      expect(find.text('实时连接监测'), findsOneWidget);
+      final filtered = tester
+          .widgetList<GlassFrame>(find.byType(GlassFrame))
+          .where((frame) => frame.style.blur > 0)
+          .length;
+      expect(filtered, lessThanOrEqualTo(6));
+      expect(find.text('日常模式'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+
+      tester.view.physicalSize = const Size(700, 760);
+      await tester.pumpAndSettle();
+      expect(find.text('网站连通性'), findsOneWidget);
+      expect(find.text('当前 Wi-Fi'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
   testWidgets('selects a running game and enables glass for the whole app', (
     tester,
   ) async {

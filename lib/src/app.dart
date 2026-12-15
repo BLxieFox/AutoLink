@@ -447,7 +447,10 @@ class _WorkspaceState extends State<Workspace> {
       final gap = c.profile.appearance.compact ? 13.0 : 20.0;
       return Row(
         children: [
-          sidebar(narrow),
+          Padding(
+            padding: EdgeInsets.fromLTRB(narrow ? 7 : 12, 10, 0, 10),
+            child: sidebar(narrow),
+          ),
           Expanded(
             child: Column(
               children: [
@@ -458,9 +461,9 @@ class _WorkspaceState extends State<Workspace> {
                     child: SingleChildScrollView(
                       controller: _scroll,
                       padding: EdgeInsets.fromLTRB(
-                        narrow ? 20 : 35,
+                        narrow ? 16 : 35,
                         gap + 5,
-                        narrow ? 20 : 35,
+                        narrow ? 16 : 35,
                         28,
                       ),
                       child: Center(
@@ -579,12 +582,41 @@ class _WorkspaceState extends State<Workspace> {
   Color _surfaceColor(Color color, SurfaceArea area) =>
       color.withValues(alpha: _surfaceStyle(area).opacity);
 
+  // Backdrop filtering is intentionally reserved for major, clipped panes.
+  // Applying it to every table row and small metric multiplies the desktop
+  // compositor's off-screen passes while network status is refreshing.
+  static const _blurSurfaces = {
+    SurfaceArea.sidebar,
+    SurfaceArea.header,
+    SurfaceArea.overview,
+    SurfaceArea.dashboardMode,
+    SurfaceArea.wifi,
+    SurfaceArea.websites,
+    SurfaceArea.accountList,
+    SurfaceArea.accountHelp,
+    SurfaceArea.monitorSettings,
+    SurfaceArea.portalSettings,
+    SurfaceArea.recoverySettings,
+    SurfaceArea.windowsSettings,
+    SurfaceArea.appUpdates,
+    SurfaceArea.wallpaperSettings,
+    SurfaceArea.surfaceSettings,
+    SurfaceArea.themeMode,
+    SurfaceArea.themeColor,
+    SurfaceArea.themeLayout,
+    SurfaceArea.logEntries,
+    SurfaceArea.outageEntries,
+  };
+
   Widget _frost(SurfaceArea area, Widget child, {double corners = 0}) {
     // Always keep the same widget shape while tweaking sliders, so the
     // pointer gesture survives crossing the fully opaque or zero-blur edge.
     return GlassFrame(
       style: _hasGlassScene
-          ? _surfaceStyle(area)
+          ? SurfaceStyle(
+              blur: _blurSurfaces.contains(area) ? _surfaceStyle(area).blur : 0,
+              opacity: _surfaceStyle(area).opacity,
+            )
           : const SurfaceStyle(blur: 0, opacity: 1),
       radius: corners,
       liquid: c.profile.appearance.liquidGlass,
@@ -615,8 +647,8 @@ class _WorkspaceState extends State<Workspace> {
   );
 
   Widget brandMark() => Container(
-    width: 43,
-    height: 43,
+    width: 45,
+    height: 45,
     decoration: BoxDecoration(
       color: context.colors.primary,
       borderRadius: BorderRadius.circular(13),
@@ -629,7 +661,7 @@ class _WorkspaceState extends State<Workspace> {
     return _frost(
       SurfaceArea.sidebar,
       Container(
-        width: narrow ? 68 : 219,
+        width: narrow ? 68 : 232,
         decoration: BoxDecoration(
           color: _surfaceColor(palette.surface, SurfaceArea.sidebar),
           border: Border(right: BorderSide(color: palette.outlineVariant)),
@@ -639,9 +671,9 @@ class _WorkspaceState extends State<Workspace> {
           children: [
             Padding(
               padding: EdgeInsets.fromLTRB(
-                narrow ? 12 : 20,
+                narrow ? 9 : 20,
                 21,
-                narrow ? 12 : 17,
+                narrow ? 9 : 17,
                 24,
               ),
               child: Row(
@@ -703,11 +735,13 @@ class _WorkspaceState extends State<Workspace> {
                           selected: page == i,
                           child: Material(
                             color: page == i
-                                ? palette.primaryContainer
+                                ? palette.primaryContainer.withValues(
+                                    alpha: .76,
+                                  )
                                 : Colors.transparent,
-                            borderRadius: BorderRadius.circular(12),
+                            borderRadius: BorderRadius.circular(14),
                             child: InkWell(
-                              borderRadius: BorderRadius.circular(12),
+                              borderRadius: BorderRadius.circular(14),
                               onTap: () => go(i),
                               child: SizedBox(
                                 height: 45,
@@ -798,20 +832,17 @@ class _WorkspaceState extends State<Workspace> {
       ),
       child: Row(
         children: [
-          if (!narrow) ...[
-            Text(
-              '工作台',
-              style: TextStyle(color: context.colors.onSurfaceVariant),
-            ),
-            const Padding(
-              padding: EdgeInsets.symmetric(horizontal: 8),
-              child: Icon(Icons.chevron_right, size: 16),
-            ),
-          ],
+          Icon(Icons.radar_rounded, size: 17, color: context.colors.primary),
+          const SizedBox(width: 8),
           Expanded(
             child: Text(
-              names[page],
-              style: const TextStyle(fontWeight: FontWeight.w700),
+              '实时连接监测',
+              style: TextStyle(
+                fontSize: 12,
+                color: context.colors.onSurfaceVariant,
+                fontWeight: FontWeight.w600,
+                letterSpacing: .15,
+              ),
             ),
           ),
           if (!narrow && startup) ...[
@@ -1535,18 +1566,80 @@ class _WorkspaceState extends State<Workspace> {
   }
 
   List<Widget> overview(double gap) {
-    final recent = c.activity.take(5).toList();
+    final recent = c.activity.take(4).toList();
+    final metrics = [
+      metric(
+        SurfaceArea.portalStatus,
+        Icons.router_outlined,
+        '校园门户',
+        switch (c.lastPortal?.state) {
+          PortalState.online => '认证在线',
+          PortalState.offline =>
+            c.state == LinkState.unconfirmed ? '会话未确认' : '无在线记录',
+          PortalState.unavailable =>
+            c.lastPortal?.retryAfter != null ? '查询限频' : '会话未确认',
+          null => '等待检查',
+        },
+        PortalConfig.parse(c.profile.portal)?.uri.authority ?? '—',
+      ),
+      metric(
+        SurfaceArea.portalSchedule,
+        Icons.schedule_rounded,
+        '门户检查周期',
+        '${c.profile.interval} 秒',
+        '上次检查 ${time(c.lastCheck)}',
+      ),
+    ];
+
     return [
-      dashboardMode(),
-      SizedBox(height: gap),
-      hero(),
-      SizedBox(height: gap),
-      websiteCard(),
-      SizedBox(height: gap),
-      wifiCard(),
+      LayoutBuilder(
+        builder: (_, box) {
+          if (box.maxWidth < 790) {
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                dashboardMode(),
+                SizedBox(height: gap),
+                hero(),
+                SizedBox(height: gap),
+                websiteCard(),
+                SizedBox(height: gap),
+                wifiCard(),
+              ],
+            );
+          }
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              dashboardMode(),
+              SizedBox(height: gap),
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(flex: 5, child: hero()),
+                  SizedBox(width: gap),
+                  Expanded(flex: 6, child: websiteCard()),
+                ],
+              ),
+              SizedBox(height: gap),
+              Row(
+                children: [
+                  Expanded(flex: 5, child: wifiCard()),
+                  SizedBox(width: gap),
+                  for (var i = 0; i < metrics.length; i++) ...[
+                    if (i > 0) SizedBox(width: gap),
+                    Expanded(child: metrics[i]),
+                  ],
+                ],
+              ),
+            ],
+          );
+        },
+      ),
       SizedBox(height: gap),
       card(
         area: SurfaceArea.summary,
+        padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 13),
         child: Row(
           children: [
             Icon(Icons.query_stats_rounded, color: context.colors.primary),
@@ -1557,62 +1650,18 @@ class _WorkspaceState extends State<Workspace> {
         ),
       ),
       SizedBox(height: gap),
-      LayoutBuilder(
-        builder: (_, box) {
-          final metrics = [
-            metric(
-              SurfaceArea.portalStatus,
-              Icons.router_outlined,
-              '校园门户',
-              switch (c.lastPortal?.state) {
-                PortalState.online => '认证在线',
-                PortalState.offline =>
-                  c.state == LinkState.unconfirmed ? '会话未确认' : '无在线记录',
-                PortalState.unavailable =>
-                  c.lastPortal?.retryAfter != null ? '查询限频' : '会话未确认',
-                null => '等待检查',
-              },
-              PortalConfig.parse(c.profile.portal)?.uri.authority ?? '—',
-            ),
-            metric(
-              SurfaceArea.portalSchedule,
-              Icons.schedule_rounded,
-              '门户检查周期',
-              '${c.profile.interval} 秒',
-              '上次门户检查  ${time(c.lastCheck)}',
-            ),
-          ];
-          if (box.maxWidth < 560) {
-            return Column(
-              children: [
-                for (final m in metrics)
-                  Padding(padding: const EdgeInsets.only(bottom: 8), child: m),
-              ],
-            );
-          }
-          return Row(
-            children: [
-              for (var i = 0; i < metrics.length; i++) ...[
-                if (i > 0) const SizedBox(width: 13),
-                Expanded(child: metrics[i]),
-              ],
-            ],
-          );
-        },
-      ),
-      SizedBox(height: gap),
       card(
         area: SurfaceArea.recentActivity,
+        padding: const EdgeInsets.fromLTRB(20, 17, 20, 12),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Row(
               children: [
-                Expanded(child: section('最近活动', '最近的网络状态和操作记录')),
+                Expanded(child: section('最近活动', '连接监测与恢复操作')),
                 TextButton(onPressed: () => go(4), child: const Text('查看日志')),
               ],
             ),
-            const SizedBox(height: 12),
             if (recent.isEmpty)
               const Padding(
                 padding: EdgeInsets.symmetric(vertical: 10),
@@ -1621,7 +1670,7 @@ class _WorkspaceState extends State<Workspace> {
             for (final event in recent) ...[
               Divider(height: 1, color: context.colors.outlineVariant),
               Padding(
-                padding: const EdgeInsets.symmetric(vertical: 10),
+                padding: const EdgeInsets.symmetric(vertical: 9),
                 child: Row(
                   children: [
                     Icon(
