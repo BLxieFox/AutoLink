@@ -208,6 +208,37 @@ void main() {
     expect(find.text('判定断网 · 2026-12-11 21:00:00'), findsNothing);
   });
 
+  testWidgets(
+    'dashboard does not present a stale portal session as working internet',
+    (tester) async {
+      tester.view.physicalSize = const Size(1160, 1000);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      final website = FakeWebsite();
+      final network = FakeNetwork()
+        ..view = const PortalStatus(
+          PortalState.online,
+          ip: '10.1.2.3',
+          user: 'student',
+        );
+      final c = LinkController(
+        MemoryStore(profile.copyWith(autoConnect: false)),
+        network,
+        websiteProbe: website,
+        poll: false,
+      );
+      addTearDown(c.dispose);
+      await c.initialize(checkOnLoad: false);
+      await c.check(observeOnly: true);
+      await c.monitorWebsite();
+      await c.monitorWebsite();
+      await tester.pumpWidget(AutoLinkApp(controller: c, desktop: _Desktop()));
+      await tester.pumpAndSettle();
+      expect(find.text('公网连接中断'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   testWidgets('dashboard updates website result on the fast timer', (
     tester,
   ) async {

@@ -70,7 +70,13 @@ class LinkController extends ChangeNotifier {
   Future<DownloadTraffic?>? _trafficFlight;
   int _gameGeneration = 0;
   Map<Uri, WebsiteResult> websiteResults = const {};
-  DateTime? websiteCheckedAt, _outageDetectedAt;
+  DateTime? websiteCheckedAt;
+  // Oldest first. Only completed rounds for the active target set are retained.
+  final _websiteHistory = <Map<Uri, WebsiteResult>>[];
+  List<bool> historyFor(Uri target) => [
+    for (final round in _websiteHistory)
+      if (round[target] case final result?) result.reachable,
+  ];
   Duration? lastRecoveryTime;
   (WifiConnection, DateTime)? _lastWorkingWifi;
   bool _rememberingWifi = false;
@@ -238,6 +244,14 @@ class LinkController extends ChangeNotifier {
       // The first good sample after reopening the app can close the same
       // incident; restarting during an outage never adds another count.
       _outages[0] = NetworkOutage(latest.detectedAt, recoveredAt: at);
+      lastRecoveryTime = _outages[0].duration;
+      if (lastRecoveryTime case final elapsed?) {
+        _log(
+          '至少一个检测网站恢复可达',
+          ActivityKind.success,
+          '从判定断网到检测到恢复：${elapsed.inMilliseconds} ms · 目标 ${recoveryTarget.inSeconds} 秒',
+        );
+      }
       _writeOutages();
     } else if (outageStorageFailed &&
         !_outageReadFailed &&
@@ -281,7 +295,13 @@ class LinkController extends ChangeNotifier {
       journalFailed = true;
     }
     try {
-      if (outageStore case final source?) _outages.addAll(await source.load());
+      if (outageStore case final source?) {
+        _outages.addAll(await source.load());
+        lastRecoveryTime = _outages
+            .map((item) => item.duration)
+            .whereType<Duration>()
+            .firstOrNull;
+      }
     } catch (_) {
       _outageReadFailed = true;
       outageStorageFailed = true;
@@ -347,11 +367,11 @@ class LinkController extends ChangeNotifier {
       if (oldSettings.overlay != next.modes.overlay) _syncOverlay();
       if (websiteChanged) {
         ++_websiteRevision;
+        _websiteFlight = null;
+        _websiteHistory.clear();
         websiteResults = const {};
         downloadRechecking = false;
         websiteCheckedAt = null;
-        _outageDetectedAt = null;
-        lastRecoveryTime = null;
         internetReachable = null;
         _websiteFailures = 0;
         _nextRecoveryCheck = null;
@@ -538,7 +558,7 @@ class LinkController extends ChangeNotifier {
     if (_websiteFlight case final flight?) {
       final revision = _websiteRevision;
       await flight;
-      if (fresh || (revision == _websiteRevision && websiteResults.isEmpty)) {
+      if (fresh && revision == _websiteRevision) {
         await refreshWebsite();
       }
       return;
@@ -569,6 +589,10 @@ class LinkController extends ChangeNotifier {
     downloadRechecking = false;
     final previous = websiteResults;
     websiteResults = Map.unmodifiable(Map.fromIterables(targets, results));
+    _websiteHistory.add(websiteResults);
+    if (_websiteHistory.length > websiteHistoryLimit) {
+      _websiteHistory.removeAt(0);
+    }
     final checkedAt = websiteCheckedAt = _now();
     final reachable = anyWebsiteReachable;
     final wasOutage = websiteOutageConfirmed;
@@ -583,6 +607,10 @@ class LinkController extends ChangeNotifier {
     } else if (!wasOutage) {
       if (!longer &&
           maybeCongested &&
+          previous.isNotEmpty &&
+          previous.values.every(
+            (item) => item.outcome == WebsiteOutcome.timeout,
+          ) &&
           _websiteFailures == websiteFailureRounds - 1) {
         downloadRechecking = true;
         _log(
@@ -609,19 +637,9 @@ class LinkController extends ChangeNotifier {
       );
     }
     if (!wasOutage && websiteOutageConfirmed) {
-      _outageDetectedAt = checkedAt;
       _log(
         '连续 $websiteFailureRounds 轮：${targets.length} 个检测网站全部不可达',
         ActivityKind.warning,
-      );
-    } else if (wasOutage && reachable && _outageDetectedAt != null) {
-      final elapsed = checkedAt.difference(_outageDetectedAt!);
-      lastRecoveryTime = elapsed.isNegative ? Duration.zero : elapsed;
-      _outageDetectedAt = null;
-      _log(
-        '至少一个检测网站恢复可达',
-        ActivityKind.success,
-        '从判定断网到网站恢复：${lastRecoveryTime!.inMilliseconds} ms · 目标 ${recoveryTarget.inSeconds} 秒',
       );
     }
     if (reachable && profile.autoConnect) unawaited(_rememberWifi());

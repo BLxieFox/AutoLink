@@ -59,6 +59,7 @@ void main() {
     now = now.add(const Duration(seconds: 2));
     await reopened.monitorWebsite();
     expect(store.records.single.recoveredAt, now);
+    expect(reopened.lastRecoveryTime, const Duration(seconds: 12));
     web.respond = (_) => failed;
     now = now.add(const Duration(minutes: 2));
     await reopened.monitorWebsite();

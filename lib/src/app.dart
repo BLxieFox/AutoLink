@@ -6,7 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'activity.dart';
-
+import 'connectivity_strip.dart';
 import 'controller.dart';
 import 'desktop.dart';
 import 'glass.dart';
@@ -18,7 +18,7 @@ import 'website.dart';
 import 'srun.dart';
 import 'traffic.dart';
 
-class AutoLinkApp extends StatelessWidget {
+class AutoLinkApp extends StatefulWidget {
   const AutoLinkApp({
     super.key,
     required this.controller,
@@ -26,6 +26,42 @@ class AutoLinkApp extends StatelessWidget {
   });
   final LinkController controller;
   final Desktop desktop;
+
+  @override
+  State<AutoLinkApp> createState() => _AutoLinkAppState();
+}
+
+class _AutoLinkAppState extends State<AutoLinkApp> {
+  late Appearance look;
+
+  @override
+  void initState() {
+    super.initState();
+    look = widget.controller.profile.appearance;
+    widget.controller.addListener(_appearanceChanged);
+  }
+
+  @override
+  void didUpdateWidget(AutoLinkApp oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.controller != widget.controller) {
+      oldWidget.controller.removeListener(_appearanceChanged);
+      look = widget.controller.profile.appearance;
+      widget.controller.addListener(_appearanceChanged);
+    }
+  }
+
+  // A website sample should never regenerate the two Material color schemes.
+  void _appearanceChanged() {
+    final next = widget.controller.profile.appearance;
+    if (next != look) setState(() => look = next);
+  }
+
+  @override
+  void dispose() {
+    widget.controller.removeListener(_appearanceChanged);
+    super.dispose();
+  }
 
   static ThemeData _theme(Appearance appearance, Brightness brightness) {
     final dark = brightness == Brightness.dark;
@@ -130,23 +166,17 @@ class AutoLinkApp extends StatelessWidget {
   }
 
   @override
-  Widget build(BuildContext context) => ListenableBuilder(
-    listenable: controller,
-    builder: (_, _) {
-      final look = controller.profile.appearance;
-      return MaterialApp(
-        title: 'AutoLink',
-        debugShowCheckedModeBanner: false,
-        theme: _theme(look, Brightness.light),
-        darkTheme: _theme(look, Brightness.dark),
-        themeMode: switch (look.mode) {
-          'light' => ThemeMode.light,
-          'dark' => ThemeMode.dark,
-          _ => ThemeMode.system,
-        },
-        home: Workspace(controller: controller, desktop: desktop),
-      );
+  Widget build(BuildContext context) => MaterialApp(
+    title: 'AutoLink',
+    debugShowCheckedModeBanner: false,
+    theme: _theme(look, Brightness.light),
+    darkTheme: _theme(look, Brightness.dark),
+    themeMode: switch (look.mode) {
+      'light' => ThemeMode.light,
+      'dark' => ThemeMode.dark,
+      _ => ThemeMode.system,
     },
+    home: Workspace(controller: widget.controller, desktop: widget.desktop),
   );
 }
 
@@ -180,6 +210,9 @@ class _WorkspaceState extends State<Workspace> {
   bool wifiKnown = false, wifiLoading = false;
   int page = 0;
   ActivityKind? logFilter;
+  final _logSearch = TextEditingController();
+  static const _logPageSize = 40;
+  int _logRows = _logPageSize;
   _OutagePeriod outagePeriod = _OutagePeriod.today;
   OutageRange customOutageRange = const OutageRange();
   int outageRows = 25;
@@ -205,6 +238,7 @@ class _WorkspaceState extends State<Workspace> {
   void dispose() {
     wifiTimer?.cancel();
     _scroll.dispose();
+    _logSearch.dispose();
     super.dispose();
   }
 
@@ -389,18 +423,21 @@ class _WorkspaceState extends State<Workspace> {
       : Duration.zero;
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-    body: Stack(
-      fit: StackFit.expand,
-      children: [
-        if (_hasGlassScene)
-          GlassScene(
-            appearance: c.profile.appearance,
-            shade: _shadeDraft ?? c.profile.appearance.wallpaperShade,
-            duration: _shadeDraft == null ? motion : Duration.zero,
-          ),
-        workspaceLayout(),
-      ],
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: c,
+    builder: (context, _) => Scaffold(
+      body: Stack(
+        fit: StackFit.expand,
+        children: [
+          if (_hasGlassScene)
+            GlassScene(
+              appearance: c.profile.appearance,
+              shade: _shadeDraft ?? c.profile.appearance.wallpaperShade,
+              duration: _shadeDraft == null ? motion : Duration.zero,
+            ),
+          workspaceLayout(),
+        ],
+      ),
     ),
   );
 
@@ -967,6 +1004,17 @@ class _WorkspaceState extends State<Workspace> {
       _OutagePeriod.custom => customOutageRange,
     };
     final matching = c.outagesIn(range).toList();
+    final durations = matching
+        .map((item) => item.duration)
+        .whereType<Duration>()
+        .toList();
+    final onTarget = durations
+        .where((duration) => duration <= recoveryTarget)
+        .length;
+    final totalMs = durations.fold<int>(
+      0,
+      (sum, duration) => sum + duration.inMilliseconds,
+    );
     final description = range.start == null
         ? '全部已记录时间'
         : '${logDate(range.start!)} 至 ${logDate(range.end!)}（不含结束时间）';
@@ -977,6 +1025,23 @@ class _WorkspaceState extends State<Workspace> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             section('本时段异常 ${matching.length} 次', '按判定断网的时间计数。持续断网只记一次。'),
+            if (durations.isNotEmpty) ...[
+              const SizedBox(height: 12),
+              Wrap(
+                spacing: 10,
+                runSpacing: 8,
+                children: [
+                  pill(
+                    '平均恢复 ${(totalMs / durations.length / 1000).toStringAsFixed(2)} 秒',
+                    Icons.timer_outlined,
+                  ),
+                  pill(
+                    '${recoveryTarget.inSeconds} 秒内恢复 $onTarget / ${durations.length} 次',
+                    Icons.bolt_rounded,
+                  ),
+                ],
+              ),
+            ],
             const SizedBox(height: 10),
             Wrap(
               spacing: 8,
@@ -1044,6 +1109,15 @@ class _WorkspaceState extends State<Workspace> {
                       : context.colors.primary,
                 ),
                 title: Text('判定断网 · ${logDate(event.detectedAt)}'),
+                trailing: event.duration == null
+                    ? null
+                    : Text(
+                        '${(event.duration!.inMilliseconds / 1000).toStringAsFixed(2)} 秒',
+                        style: TextStyle(
+                          color: context.colors.primary,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
                 subtitle: Text(
                   event.recoveredAt == null
                       ? '尚未检测到恢复'
@@ -1066,9 +1140,15 @@ class _WorkspaceState extends State<Workspace> {
   }
 
   List<Widget> diagnostics(double gap) {
-    final rows = c.activity
-        .where((event) => logFilter == null || event.kind == logFilter)
-        .toList();
+    final events = c.activity;
+    final query = _logSearch.text.trim().toLowerCase();
+    final rows = events.where((event) {
+      if (logFilter != null && event.kind != logFilter) return false;
+      return query.isEmpty ||
+          event.message.toLowerCase().contains(query) ||
+          (event.detail?.toLowerCase().contains(query) ?? false) ||
+          logDate(event.time).contains(query);
+    }).toList();
     return [
       card(
         area: SurfaceArea.logFilters,
@@ -1078,6 +1158,26 @@ class _WorkspaceState extends State<Workspace> {
             section(
               '本机日志',
               '包含请求步骤、响应码和耗时。保留最近 $activityLimit 条，不记录账号、密码、客户端 IP 或认证查询参数。',
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: _logSearch,
+              onChanged: (_) => setState(() => _logRows = _logPageSize),
+              decoration: InputDecoration(
+                isDense: true,
+                prefixIcon: const Icon(Icons.search_rounded),
+                hintText: '搜索消息、详情或时间',
+                suffixIcon: _logSearch.text.isEmpty
+                    ? null
+                    : IconButton(
+                        tooltip: '清除搜索',
+                        onPressed: () => setState(() {
+                          _logSearch.clear();
+                          _logRows = _logPageSize;
+                        }),
+                        icon: const Icon(Icons.close_rounded),
+                      ),
+              ),
             ),
             const SizedBox(height: 10),
             if (c.journalFailed)
@@ -1097,7 +1197,10 @@ class _WorkspaceState extends State<Workspace> {
                   ChoiceChip(
                     label: Text(filter == null ? '全部' : level(filter)),
                     selected: logFilter == filter,
-                    onSelected: (_) => setState(() => logFilter = filter),
+                    onSelected: (_) => setState(() {
+                      logFilter = filter;
+                      _logRows = _logPageSize;
+                    }),
                   ),
                 TextButton.icon(
                   onPressed: rows.isEmpty
@@ -1123,8 +1226,15 @@ class _WorkspaceState extends State<Workspace> {
                   label: const Text('复制日志'),
                 ),
                 TextButton(
-                  onPressed: c.activity.isEmpty ? null : clearLogs,
+                  onPressed: events.isEmpty ? null : clearLogs,
                   child: const Text('清空日志'),
+                ),
+                Text(
+                  '匹配 ${rows.length} / ${events.length} 条',
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: context.colors.onSurfaceVariant,
+                  ),
                 ),
               ],
             ),
@@ -1138,7 +1248,7 @@ class _WorkspaceState extends State<Workspace> {
             ? const Text('没有符合筛选条件的日志。')
             : Column(
                 children: [
-                  for (final event in rows) ...[
+                  for (final event in rows.take(_logRows)) ...[
                     Padding(
                       padding: const EdgeInsets.symmetric(vertical: 9),
                       child: Row(
@@ -1188,6 +1298,11 @@ class _WorkspaceState extends State<Workspace> {
                     if (event != rows.last)
                       Divider(height: 1, color: context.colors.outlineVariant),
                   ],
+                  if (rows.length > _logRows)
+                    TextButton(
+                      onPressed: () => setState(() => _logRows += _logPageSize),
+                      child: Text('加载更多（已显示 $_logRows / ${rows.length}）'),
+                    ),
                 ],
               ),
       ),
@@ -1314,16 +1429,17 @@ class _WorkspaceState extends State<Workspace> {
               ],
             ),
           ],
-          const SizedBox(height: 6),
-          for (final target in targets)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 6),
-              child: _websiteRow(target, results[target]),
-            ),
+          const SizedBox(height: 12),
+          for (final target in targets) ...[
+            Divider(height: 1, color: colors.outlineVariant),
+            _websiteRow(target, results[target]),
+          ],
+          const SizedBox(height: 4),
           Text(
             [
               '上次检测 ${time(c.websiteCheckedAt)}',
               '${websiteInterval.inSeconds} 秒一轮',
+              '最近 $websiteHistoryLimit 轮 · 右侧最新',
               if (c.lastRecoveryTime case final elapsed?)
                 '上次恢复 ${(elapsed.inMilliseconds / 1000).toStringAsFixed(2)} 秒',
             ].join('  ·  '),
@@ -1334,159 +1450,245 @@ class _WorkspaceState extends State<Workspace> {
     );
   }
 
-  Widget _websiteRow(Uri target, WebsiteResult? result) => Wrap(
-    spacing: 10,
-    runSpacing: 2,
-    crossAxisAlignment: WrapCrossAlignment.center,
-    children: [
-      Text(
-        target.authority,
-        style: const TextStyle(fontWeight: FontWeight.w600),
-      ),
-      Text(
-        result?.outcome.label ?? '待检测',
-        style: TextStyle(
-          fontSize: 12,
-          color: result?.reachable == false
-              ? context.colors.error
-              : context.colors.primary,
+  Widget _websiteRow(Uri target, WebsiteResult? result) {
+    final colors = context.colors;
+    final color = switch (result?.reachable) {
+      true => colors.primary,
+      false => colors.error,
+      null => colors.onSurfaceVariant,
+    };
+    final site = Row(
+      children: [
+        Icon(
+          switch (result?.reachable) {
+            true => Icons.check_circle_rounded,
+            false => Icons.error_outline_rounded,
+            null => Icons.schedule_rounded,
+          },
+          color: color,
+          size: 17,
         ),
-      ),
-      if (result != null)
+        const SizedBox(width: 8),
+        Expanded(
+          child: Tooltip(
+            message: target.authority,
+            child: Text(
+              target.authority,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontWeight: FontWeight.w600),
+            ),
+          ),
+        ),
+      ],
+    );
+    final details = Wrap(
+      spacing: 10,
+      runSpacing: 2,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
         Text(
-          result.diagnostics,
-          style: TextStyle(
-            fontSize: 12,
-            color: context.colors.onSurfaceVariant,
-          ),
+          result?.outcome.label ?? '待检测',
+          style: TextStyle(fontSize: 12, color: color),
         ),
-    ],
-  );
-
-  List<Widget> overview(double gap) => [
-    dashboardMode(),
-    SizedBox(height: gap),
-    hero(),
-    SizedBox(height: gap),
-    websiteCard(),
-    SizedBox(height: gap),
-    wifiCard(),
-    SizedBox(height: gap),
-    card(
-      area: SurfaceArea.summary,
-      child: Row(
-        children: [
-          Icon(Icons.query_stats_rounded, color: context.colors.primary),
-          const SizedBox(width: 12),
-          Expanded(child: section('网络异常记录', '累计 ${c.outageCount} 次已记录异常')),
-          TextButton(onPressed: () => go(5), child: const Text('查看统计')),
-        ],
-      ),
-    ),
-    SizedBox(height: gap),
-    LayoutBuilder(
-      builder: (_, box) {
-        final metrics = [
-          metric(
-            SurfaceArea.portalStatus,
-            Icons.router_outlined,
-            '校园门户',
-            switch (c.lastPortal?.state) {
-              PortalState.online => '认证在线',
-              PortalState.offline =>
-                c.state == LinkState.unconfirmed ? '会话未确认' : '无在线记录',
-              PortalState.unavailable =>
-                c.lastPortal?.retryAfter != null ? '查询限频' : '会话未确认',
-              null => '等待检查',
-            },
-            PortalConfig.parse(c.profile.portal)?.uri.authority ?? '—',
+        if (result != null)
+          Text(
+            result.diagnostics,
+            style: TextStyle(fontSize: 12, color: colors.onSurfaceVariant),
           ),
-          metric(
-            SurfaceArea.portalSchedule,
-            Icons.schedule_rounded,
-            '门户检查周期',
-            '${c.profile.interval} 秒',
-            '上次门户检查  ${time(c.lastCheck)}',
-          ),
-        ];
-        if (box.maxWidth < 560) {
-          return Column(
+      ],
+    );
+    final strip = ConnectivityStrip(rounds: c.historyFor(target));
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 10),
+      child: LayoutBuilder(
+        builder: (_, box) {
+          if (box.maxWidth < 630) {
+            return Row(
+              children: [
+                Expanded(
+                  flex: 3,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [site, const SizedBox(height: 4), details],
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(flex: 2, child: strip),
+              ],
+            );
+          }
+          return Row(
             children: [
-              for (final m in metrics)
-                Padding(padding: const EdgeInsets.only(bottom: 8), child: m),
+              Expanded(flex: 3, child: site),
+              const SizedBox(width: 12),
+              Expanded(flex: 4, child: strip),
+              const SizedBox(width: 18),
+              Expanded(
+                flex: 4,
+                child: Align(alignment: Alignment.centerRight, child: details),
+              ),
             ],
           );
-        }
-        return Row(
-          children: [
-            for (var i = 0; i < metrics.length; i++) ...[
-              if (i > 0) const SizedBox(width: 13),
-              Expanded(child: metrics[i]),
-            ],
-          ],
-        );
-      },
-    ),
-    SizedBox(height: gap),
-    card(
-      area: SurfaceArea.recentActivity,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
-            children: [
-              Expanded(child: section('最近活动', '最近的网络状态和操作记录')),
-              TextButton(onPressed: () => go(4), child: const Text('查看日志')),
-            ],
-          ),
-          const SizedBox(height: 12),
-          if (c.activity.isEmpty)
-            const Padding(
-              padding: EdgeInsets.symmetric(vertical: 10),
-              child: Text('暂无活动记录。'),
-            ),
-          for (final event in c.activity.take(5)) ...[
-            Divider(height: 1, color: context.colors.outlineVariant),
-            Padding(
-              padding: const EdgeInsets.symmetric(vertical: 10),
-              child: Row(
-                children: [
-                  Icon(
-                    switch (event.kind) {
-                      ActivityKind.success => Icons.check_circle_outline,
-                      ActivityKind.warning => Icons.info_outline_rounded,
-                      ActivityKind.info => Icons.circle_outlined,
-                    },
-                    size: 16,
-                    color: event.kind == ActivityKind.warning
-                        ? context.colors.error
-                        : context.colors.primary,
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Text(
-                      event.message,
-                      style: const TextStyle(fontSize: 13),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Text(
-                    time(event.time),
-                    style: TextStyle(
-                      fontSize: 12,
-                      color: context.colors.onSurfaceVariant,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ],
+        },
       ),
-    ),
-  ];
+    );
+  }
 
-  Widget hero() {
+  List<Widget> overview(double gap) {
+    final recent = c.activity.take(5).toList();
+    return [
+      dashboardMode(),
+      SizedBox(height: gap),
+      hero(),
+      SizedBox(height: gap),
+      websiteCard(),
+      SizedBox(height: gap),
+      wifiCard(),
+      SizedBox(height: gap),
+      card(
+        area: SurfaceArea.summary,
+        child: Row(
+          children: [
+            Icon(Icons.query_stats_rounded, color: context.colors.primary),
+            const SizedBox(width: 12),
+            Expanded(child: section('网络异常记录', '累计 ${c.outageCount} 次已记录异常')),
+            TextButton(onPressed: () => go(5), child: const Text('查看统计')),
+          ],
+        ),
+      ),
+      SizedBox(height: gap),
+      LayoutBuilder(
+        builder: (_, box) {
+          final metrics = [
+            metric(
+              SurfaceArea.portalStatus,
+              Icons.router_outlined,
+              '校园门户',
+              switch (c.lastPortal?.state) {
+                PortalState.online => '认证在线',
+                PortalState.offline =>
+                  c.state == LinkState.unconfirmed ? '会话未确认' : '无在线记录',
+                PortalState.unavailable =>
+                  c.lastPortal?.retryAfter != null ? '查询限频' : '会话未确认',
+                null => '等待检查',
+              },
+              PortalConfig.parse(c.profile.portal)?.uri.authority ?? '—',
+            ),
+            metric(
+              SurfaceArea.portalSchedule,
+              Icons.schedule_rounded,
+              '门户检查周期',
+              '${c.profile.interval} 秒',
+              '上次门户检查  ${time(c.lastCheck)}',
+            ),
+          ];
+          if (box.maxWidth < 560) {
+            return Column(
+              children: [
+                for (final m in metrics)
+                  Padding(padding: const EdgeInsets.only(bottom: 8), child: m),
+              ],
+            );
+          }
+          return Row(
+            children: [
+              for (var i = 0; i < metrics.length; i++) ...[
+                if (i > 0) const SizedBox(width: 13),
+                Expanded(child: metrics[i]),
+              ],
+            ],
+          );
+        },
+      ),
+      SizedBox(height: gap),
+      card(
+        area: SurfaceArea.recentActivity,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                Expanded(child: section('最近活动', '最近的网络状态和操作记录')),
+                TextButton(onPressed: () => go(4), child: const Text('查看日志')),
+              ],
+            ),
+            const SizedBox(height: 12),
+            if (recent.isEmpty)
+              const Padding(
+                padding: EdgeInsets.symmetric(vertical: 10),
+                child: Text('暂无活动记录。'),
+              ),
+            for (final event in recent) ...[
+              Divider(height: 1, color: context.colors.outlineVariant),
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 10),
+                child: Row(
+                  children: [
+                    Icon(
+                      switch (event.kind) {
+                        ActivityKind.success => Icons.check_circle_outline,
+                        ActivityKind.warning => Icons.info_outline_rounded,
+                        ActivityKind.info => Icons.circle_outlined,
+                      },
+                      size: 16,
+                      color: event.kind == ActivityKind.warning
+                          ? context.colors.error
+                          : context.colors.primary,
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        event.message,
+                        style: const TextStyle(fontSize: 13),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Text(
+                      time(event.time),
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: context.colors.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
+    ];
+  }
+
+  (String, IconData, String) _headline() {
+    // Website rounds run more frequently than portal checks. Keep the portal
+    // snapshot for account details, but never let it hide a current outage.
+    if (c.websiteResults.isNotEmpty && !c.anyWebsiteReachable) {
+      if (c.websiteOutageConfirmed) {
+        return (
+          '公网连接中断',
+          Icons.wifi_off_rounded,
+          c.state == LinkState.connecting || c.state == LinkState.cooldown
+              ? c.detail
+              : c.profile.autoConnect && !c.storageFailed
+              ? '所有检测网站均不可达，自动恢复已开启。'
+              : '所有检测网站均不可达，自动恢复已暂停。',
+        );
+      }
+      return (
+        '正在复核网络',
+        Icons.radar_rounded,
+        c.downloadRechecking ? '检测到较高下载流量，正在延长复核。' : '本轮网站全部不可达，等待下一轮检测。',
+      );
+    }
+    if (c.anyWebsiteReachable) {
+      if (c.state == LinkState.degraded || c.state == LinkState.online) {
+        return ('校园网已连接', Icons.wifi_rounded, '校园网认证在线，网站可达');
+      }
+      if (c.state == LinkState.unavailable || c.state == LinkState.external) {
+        return ('公网已连接', Icons.public_rounded, '网站可达，暂时无法连接校园门户。');
+      }
+    }
     final (title, icon) = switch (c.state) {
       LinkState.initial => ('正在准备连接', Icons.radar_rounded),
       LinkState.online => ('校园网已连接', Icons.wifi_rounded),
@@ -1504,7 +1706,16 @@ class _WorkspaceState extends State<Workspace> {
       LinkState.connecting => ('正在恢复连接', Icons.sync_rounded),
       LinkState.cooldown => ('等待下一次重连', Icons.hourglass_bottom_rounded),
     };
-    final accent = HSLColor.fromColor(Color(c.profile.appearance.accent));
+    return (title, icon, c.detail);
+  }
+
+  Widget hero() {
+    final (title, icon, detail) = _headline();
+    final accent = HSLColor.fromColor(
+      c.websiteOutageConfirmed
+          ? context.colors.error
+          : Color(c.profile.appearance.accent),
+    );
     final end = accent.withSaturation(.57).withLightness(.25).toColor();
     final start = accent.withSaturation(.40).withLightness(.13).toColor();
     final mint = accent.withSaturation(.68).withLightness(.86).toColor();
@@ -1560,7 +1771,7 @@ class _WorkspaceState extends State<Workspace> {
                           const SizedBox(width: 8),
                           Flexible(
                             child: Text(
-                              '连接状态  /  SRUN PORTAL',
+                              '连接状态  /  NETWORK',
                               style: TextStyle(
                                 color: mint,
                                 fontSize: 11,
@@ -1590,10 +1801,7 @@ class _WorkspaceState extends State<Workspace> {
                         ),
                       ),
                       const SizedBox(height: 7),
-                      Text(
-                        c.detail,
-                        style: TextStyle(fontSize: 13, color: mint),
-                      ),
+                      Text(detail, style: TextStyle(fontSize: 13, color: mint)),
                       const SizedBox(height: 17),
                       if (c.currentIdentity case final identity?) ...[
                         Text(

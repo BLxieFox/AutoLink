@@ -110,6 +110,20 @@ void main() {
     },
   );
 
+  test('keeps only 30 chronological rounds for the dashboard trend', () async {
+    final web = FakeWebsite();
+    final c = await start(web, FakeNetwork(), null);
+    for (var i = 0; i < websiteHistoryLimit + 5; i++) {
+      final succeeds = i.isEven;
+      web.respond = (_) => succeeds ? available : failed;
+      await c.refreshWebsite();
+    }
+    final history = c.historyFor(c.websiteTargets.first);
+    expect(history, hasLength(websiteHistoryLimit));
+    expect(history.first, isFalse);
+    expect(history.last, isTrue);
+  });
+
   test(
     'single site outage stays visible without reconnecting or authenticating',
     () async {
@@ -274,8 +288,9 @@ void main() {
     await c.save(
       profile.copyWith(websites: ['https://example.com/', defaultWebsite]),
     );
-    final newSite = c.refreshWebsite();
     web.respond = (_) => available;
+    final newSite = c.refreshWebsite();
+    await newSite.timeout(const Duration(milliseconds: 500));
     response.complete(failed);
     await (first, second, newSite).wait;
     expect(c.websiteTargets.first.host, 'example.com');
@@ -306,6 +321,14 @@ void main() {
       );
       expect(
         HttpsWebsiteProbe.classify(target, 301, 'https://www.baidu.com/'),
+        WebsiteOutcome.redirect,
+      );
+      expect(
+        HttpsWebsiteProbe.classify(
+          Uri.parse('https://www.baidu.com/'),
+          301,
+          'https://baidu.com/',
+        ),
         WebsiteOutcome.redirect,
       );
       expect(

@@ -120,6 +120,19 @@ void main() {
     },
   );
 
+  test('a hard failure before a timeout round rules out congestion', () async {
+    final (c, site, _, wifi) = await start();
+    site.respond = (uri) => uri.host == 'www.163.com'
+        ? const WebsiteResult(WebsiteOutcome.networkError, Duration.zero)
+        : failed;
+    await c.monitorWebsite();
+    site.respond = (_) => failed;
+    await c.monitorWebsite();
+    expect(c.downloadRechecking, isFalse);
+    expect(c.outageCount, 1);
+    expect(wifi.disconnects, 1);
+  });
+
   test('network errors are not treated as congestion', () async {
     final (c, site, _, wifi) = await start();
     site.respond = (_) =>

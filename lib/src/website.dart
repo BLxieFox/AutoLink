@@ -12,6 +12,7 @@ const websiteTimeout = Duration(milliseconds: 850);
 const websiteFailureRounds = 2;
 const recoveryTarget = Duration(seconds: 3);
 const maxWebsites = 5;
+const websiteHistoryLimit = 30;
 
 Uri? parseWebsite(String input) {
   final text = input.trim();
@@ -92,7 +93,7 @@ class HttpsWebsiteProbe implements WebsiteProbe {
               next.scheme == target.scheme &&
               next.port == target.port &&
               !next.authority.contains('@') &&
-              (target.host == next.host || 'www.${target.host}' == next.host)
+              websiteHostKey(target) == websiteHostKey(next)
           ? WebsiteOutcome.redirect
           : WebsiteOutcome.externalRedirect;
     }

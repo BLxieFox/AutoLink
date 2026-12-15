@@ -6,6 +6,12 @@ class NetworkOutage {
   final DateTime detectedAt;
   final DateTime? recoveredAt;
 
+  Duration? get duration {
+    final elapsed = recoveredAt?.difference(detectedAt);
+    // An earlier wall clock after a correction cannot give a valid duration.
+    return elapsed == null || elapsed.isNegative ? null : elapsed;
+  }
+
   Map<String, String> toJson() => {
     'detectedAt': detectedAt.toUtc().toIso8601String(),
     if (recoveredAt case final end?)
