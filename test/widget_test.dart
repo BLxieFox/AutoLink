@@ -3,7 +3,6 @@ import 'dart:typed_data';
 import 'package:autolink/src/app.dart';
 import 'package:autolink/src/controller.dart';
 import 'package:autolink/src/desktop.dart';
-import 'package:autolink/src/glass.dart';
 import 'package:autolink/src/outages.dart';
 import 'package:autolink/src/profile.dart';
 import 'package:autolink/src/srun.dart';
@@ -73,39 +72,47 @@ class _WifiDesktop extends _Desktop {
 }
 
 void main() {
-  testWidgets('bottom dock stays visible while scrolling and switching pages', (
-    tester,
-  ) async {
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.resetPhysicalSize);
-    addTearDown(tester.view.resetDevicePixelRatio);
-    final c = LinkController(MemoryStore(profile), FakeNetwork(), poll: false);
-    addTearDown(c.dispose);
-    await c.initialize(checkOnLoad: false);
-    await tester.pumpWidget(AutoLinkApp(controller: c, desktop: _Desktop()));
-    final dock = find.byKey(const ValueKey('navigation-dock'));
-    for (final size in [const Size(1160, 790), const Size(620, 450)]) {
-      tester.view.physicalSize = size;
-      await tester.pumpAndSettle();
-      final rect = tester.getRect(dock);
-      expect(rect.center.dx, closeTo(size.width / 2, 1));
-      expect(rect.bottom, greaterThan(size.height - 20));
-      await tester.tap(find.text('连接设置'));
-      await tester.pumpAndSettle();
-      await tester.drag(
-        find.byType(SingleChildScrollView).first,
-        const Offset(0, -650),
+  testWidgets(
+    'left sidebar stays visible while scrolling and switching pages',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final c = LinkController(
+        MemoryStore(profile),
+        FakeNetwork(),
+        poll: false,
       );
-      await tester.pumpAndSettle();
-      expect(tester.getRect(dock), rect);
-      expect(find.byType(Scrollbar), findsNothing);
-      expect(find.byType(RawScrollbar), findsNothing);
-      await tester.tap(find.text('连接总览'));
-      await tester.pumpAndSettle();
-      expect(find.text('实时连接监测'), findsOneWidget);
-      expect(tester.takeException(), isNull);
-    }
-  });
+      addTearDown(c.dispose);
+      await c.initialize(checkOnLoad: false);
+      await tester.pumpWidget(AutoLinkApp(controller: c, desktop: _Desktop()));
+      final sidebar = find.byKey(const ValueKey('navigation-sidebar'));
+      for (final size in [const Size(1160, 790), const Size(620, 450)]) {
+        tester.view.physicalSize = size;
+        await tester.pumpAndSettle();
+        final rect = tester.getRect(sidebar);
+        expect(rect.left, 0);
+        expect(rect.width, 96);
+        expect(rect.top, 0);
+        expect(find.text("外观主题").hitTestable(), findsOneWidget);
+        expect(rect.bottom, greaterThan(size.height - 20));
+        await tester.tap(find.text('连接设置'));
+        await tester.pumpAndSettle();
+        await tester.drag(
+          find.byType(SingleChildScrollView).first,
+          const Offset(0, -650),
+        );
+        await tester.pumpAndSettle();
+        expect(tester.getRect(sidebar), rect);
+        expect(find.byType(Scrollbar), findsNothing);
+        expect(find.byType(RawScrollbar), findsNothing);
+        await tester.tap(find.text('连接总览'));
+        await tester.pumpAndSettle();
+        expect(find.text('实时连接监测'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      }
+    },
+  );
 
   testWidgets(
     'Steam search and executable selection save only checked process names',
@@ -202,47 +209,10 @@ void main() {
     },
   );
 
-  testWidgets(
-    'glass dashboard stays composed and responsive without per-tile blur',
-    (tester) async {
-      tester.view.physicalSize = const Size(1280, 900);
-      tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.resetPhysicalSize);
-      addTearDown(tester.view.resetDevicePixelRatio);
-      final glassProfile = profile.copyWith(
-        appearance: const Appearance(liquidGlass: true),
-      );
-      final c = LinkController(
-        MemoryStore(glassProfile),
-        FakeNetwork(),
-        poll: false,
-      );
-      addTearDown(c.dispose);
-      await c.initialize(checkOnLoad: false);
-      await tester.pumpWidget(AutoLinkApp(controller: c, desktop: _Desktop()));
-      await tester.pumpAndSettle();
-      expect(find.text('网站连通性'), findsOneWidget);
-      expect(find.text('当前 Wi-Fi'), findsOneWidget);
-      expect(find.text('实时连接监测'), findsOneWidget);
-      final filtered = tester
-          .widgetList<GlassFrame>(find.byType(GlassFrame))
-          .where((frame) => frame.style.blur > 0)
-          .length;
-      expect(filtered, lessThanOrEqualTo(6));
-      expect(find.text('日常模式'), findsOneWidget);
-      expect(tester.takeException(), isNull);
-
-      tester.view.physicalSize = const Size(700, 760);
-      await tester.pumpAndSettle();
-      expect(find.text('网站连通性'), findsOneWidget);
-      expect(find.text('当前 Wi-Fi'), findsOneWidget);
-      expect(tester.takeException(), isNull);
-    },
-  );
-  testWidgets('selects a running game and enables glass for the whole app', (
+  testWidgets('dashboard remains responsive without backdrop filters', (
     tester,
   ) async {
-    tester.view.physicalSize = const Size(1160, 820);
+    tester.view.physicalSize = const Size(1280, 900);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
@@ -251,44 +221,59 @@ void main() {
     await c.initialize(checkOnLoad: false);
     await tester.pumpWidget(AutoLinkApp(controller: c, desktop: _Desktop()));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('连接设置'));
+    expect(find.text('网站连通性'), findsOneWidget);
+    expect(find.text('当前 Wi-Fi'), findsOneWidget);
+    expect(find.text('实时连接监测'), findsOneWidget);
+    expect(find.byType(BackdropFilter), findsNothing);
+    expect(find.text('日常模式'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+
+    tester.view.physicalSize = const Size(700, 760);
     await tester.pumpAndSettle();
-    await tester.tap(find.text('扫描运行中进程'));
-    await tester.pumpAndSettle();
-    await tester.enterText(find.byType(TextField), 'GAME');
-    await tester.pumpAndSettle();
-    expect(find.text('explorer.exe'), findsNothing);
-    await tester.tap(find.text('game-win64.exe'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('添加 1 个进程'));
-    await tester.pumpAndSettle();
-    expect(c.profile.modes.games, ['game-win64.exe']);
-    await tester.tap(find.text('外观主题'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('液态玻璃'));
-    await tester.pumpAndSettle();
-    expect(c.profile.appearance.liquidGlass, true);
-    expect(Profile.decode(c.profile.encode()).appearance.liquidGlass, true);
-    expect(c.profile.appearance.wallpaper, isEmpty);
-    expect(find.byType(GlassScene), findsOneWidget);
-    await tester.tap(find.text('连接设置'));
-    await tester.pumpAndSettle();
-    for (final title in ['游戏进程与悬浮窗', '深澜校园门户', '应用更新']) {
-      final frame = find.ancestor(
-        of: find.text(title),
-        matching: find.byType(GlassFrame),
-      );
-      final widget = tester.widget<GlassFrame>(frame.first);
-      expect(widget.liquid, true);
-      expect(widget.style.blur, greaterThan(0));
-      expect(widget.style.opacity, lessThan(1));
-    }
+    expect(find.text('网站连通性'), findsOneWidget);
+    expect(find.text('当前 Wi-Fi'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+  testWidgets(
+    'selects a running game and shows only supported appearance options',
+    (tester) async {
+      tester.view.physicalSize = const Size(1160, 820);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final c = LinkController(
+        MemoryStore(profile),
+        FakeNetwork(),
+        poll: false,
+      );
+      addTearDown(c.dispose);
+      await c.initialize(checkOnLoad: false);
+      await tester.pumpWidget(AutoLinkApp(controller: c, desktop: _Desktop()));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('连接设置'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('扫描运行中进程'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField), 'GAME');
+      await tester.pumpAndSettle();
+      expect(find.text('explorer.exe'), findsNothing);
+      await tester.tap(find.text('game-win64.exe'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('添加 1 个进程'));
+      await tester.pumpAndSettle();
+      expect(c.profile.modes.games, ['game-win64.exe']);
+      await tester.tap(find.text('外观主题'));
+      await tester.pumpAndSettle();
+      expect(find.text('液态玻璃'), findsNothing);
+      expect(find.text('不透明度'), findsNothing);
+      expect(find.text('背景壁纸'), findsOneWidget);
+      expect(find.text('显示模式'), findsOneWidget);
+      expect(find.byType(BackdropFilter), findsNothing);
+      expect(tester.takeException(), isNull);
+    },
+  );
 
-  testWidgets('adds games, switches mode and changes a single surface', (
-    tester,
-  ) async {
+  testWidgets('adds games, switches mode and toggles motion', (tester) async {
     tester.view.physicalSize = const Size(1160, 820);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
@@ -323,22 +308,11 @@ void main() {
     expect(c.profile.modes.overlay, true);
     await tester.tap(find.text('外观主题'));
     await tester.pumpAndSettle();
-    final regions = find.byType(DropdownButton<SurfaceArea>);
-    await tester.tap(regions);
+    final motion = find.text('界面动效');
+    await tester.ensureVisible(motion);
+    await tester.tap(motion);
     await tester.pumpAndSettle();
-    await tester.tap(find.text('顶部栏').last);
-    await tester.pumpAndSettle();
-    final opacities = find.widgetWithText(Row, '不透明度');
-    final opacity = find
-        .descendant(of: opacities, matching: find.byType(Slider))
-        .first;
-    await tester.tapAt(tester.getCenter(opacity));
-    await tester.pumpAndSettle();
-    expect(
-      c.profile.appearance.styleOf(SurfaceArea.header).opacity,
-      lessThan(1),
-    );
-    expect(c.profile.appearance.styleOf(SurfaceArea.sidebar).opacity, 1);
+    expect(c.profile.appearance.animations, false);
     expect(tester.takeException(), isNull);
   });
 

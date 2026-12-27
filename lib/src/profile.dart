@@ -143,46 +143,6 @@ class ModeSettings {
   );
 }
 
-enum SurfaceArea {
-  sidebar,
-  header,
-  overview,
-  dashboardMode,
-  wifi,
-  websites,
-  summary,
-  portalStatus,
-  portalSchedule,
-  recentActivity,
-  accountList,
-  accountHelp,
-  monitorSettings,
-  portalSettings,
-  recoverySettings,
-  windowsSettings,
-  appUpdates,
-  wallpaperSettings,
-  surfaceSettings,
-  themeMode,
-  themeColor,
-  themeLayout,
-  logFilters,
-  logEntries,
-  outageFilters,
-  outageEntries,
-  storageNotice,
-}
-
-class SurfaceStyle {
-  const SurfaceStyle({this.blur = 12, this.opacity = 0.88});
-  final double blur, opacity;
-  Map<String, Object> toJson() => {'blur': blur, 'opacity': opacity};
-  factory SurfaceStyle.fromJson(Map<String, dynamic> data) => SurfaceStyle(
-    blur: ((data['blur'] as num?)?.toDouble() ?? 12).clamp(0, 30),
-    opacity: ((data['opacity'] as num?)?.toDouble() ?? 0.88).clamp(0, 1),
-  );
-}
-
 class Appearance {
   const Appearance({
     this.mode = 'system',
@@ -192,27 +152,13 @@ class Appearance {
     this.wallpaper = '',
     this.wallpaperShade = 0.18,
     this.animations = true,
-    this.liquidGlass = false,
-    this.surfaces = const {},
   });
   final String mode;
   final int accent;
   final double radius;
-  final bool compact, animations, liquidGlass;
+  final bool compact, animations;
   final String wallpaper;
   final double wallpaperShade;
-  final Map<SurfaceArea, SurfaceStyle> surfaces;
-  bool get hasGlassScene =>
-      liquidGlass ||
-      wallpaper.isNotEmpty ||
-      surfaces.values.any((style) => style.opacity < 1);
-  SurfaceStyle styleOf(SurfaceArea area) =>
-      surfaces[area] ??
-      (liquidGlass
-          ? const SurfaceStyle(blur: 16, opacity: .64)
-          : wallpaper.isEmpty
-          ? const SurfaceStyle(blur: 0, opacity: 1)
-          : const SurfaceStyle());
   Appearance copyWith({
     String? mode,
     int? accent,
@@ -221,8 +167,6 @@ class Appearance {
     String? wallpaper,
     double? wallpaperShade,
     bool? animations,
-    bool? liquidGlass,
-    Map<SurfaceArea, SurfaceStyle>? surfaces,
   }) => Appearance(
     mode: mode ?? this.mode,
     accent: accent ?? this.accent,
@@ -231,8 +175,6 @@ class Appearance {
     wallpaper: wallpaper ?? this.wallpaper,
     wallpaperShade: wallpaperShade ?? this.wallpaperShade,
     animations: animations ?? this.animations,
-    liquidGlass: liquidGlass ?? this.liquidGlass,
-    surfaces: surfaces == null ? this.surfaces : Map.unmodifiable(surfaces),
   );
   Map<String, Object> toJson() => {
     'mode': mode,
@@ -242,11 +184,6 @@ class Appearance {
     'wallpaper': wallpaper,
     'wallpaperShade': wallpaperShade,
     'animations': animations,
-    'liquidGlass': liquidGlass,
-    'surfaces': {
-      for (final entry in surfaces.entries)
-        entry.key.name: entry.value.toJson(),
-    },
   };
   factory Appearance.fromJson(Map<String, dynamic> data) => Appearance(
     mode: data['mode'] as String? ?? 'system',
@@ -257,13 +194,6 @@ class Appearance {
     wallpaperShade: ((data['wallpaperShade'] as num?)?.toDouble() ?? 0.18)
         .clamp(0, 1),
     animations: data['animations'] != false,
-    liquidGlass: data['liquidGlass'] == true,
-    surfaces: Map.unmodifiable({
-      for (final area in SurfaceArea.values)
-        if ((data['surfaces'] as Map?)?[area.name]
-            case final Map<String, dynamic> style)
-          area: SurfaceStyle.fromJson(style),
-    }),
   );
 }
 

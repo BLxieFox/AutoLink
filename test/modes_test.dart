@@ -78,20 +78,20 @@ void main() {
           jsonDecode(const Profile().encode()) as Map<String, dynamic>;
       oldJson.remove('modes');
       final oldLook = oldJson['appearance'] as Map<String, dynamic>;
-      for (final key in [
-        'wallpaper',
-        'wallpaperShade',
-        'animations',
-        'surfaces',
-      ]) {
+      for (final key in ['wallpaper', 'wallpaperShade', 'animations']) {
         oldLook.remove(key);
       }
+      oldLook['liquidGlass'] = true;
+      oldLook['surfaces'] = {
+        'header': {'opacity': .3, 'blur': 9},
+      };
       final legacy = Profile.decode(jsonEncode(oldJson));
       expect(legacy.modes.manual, MonitorMode.daily);
       expect(legacy.modes.overlay, false);
       expect(legacy.appearance.wallpaper, isEmpty);
       expect(legacy.appearance.animations, true);
-      expect(legacy.appearance.styleOf(SurfaceArea.header).opacity, 1);
+      expect(legacy.appearance.toJson(), isNot(contains('liquidGlass')));
+      expect(legacy.appearance.toJson(), isNot(contains('surfaces')));
 
       expect(parseGameExecutable(r'C:\Games\GAME.EXE '), 'game.exe');
       expect(parseGameExecutable('game.exe --arg'), isNull);
@@ -107,7 +107,6 @@ void main() {
           wallpaper: r'C:\Test\bg.png',
           wallpaperShade: .4,
           animations: false,
-          surfaces: {SurfaceArea.header: SurfaceStyle(blur: 9, opacity: .3)},
         ),
       );
       final decoded = Profile.decode(settings.encode());
@@ -118,9 +117,6 @@ void main() {
       expect(decoded.appearance.animations, false);
       expect(decoded.appearance.wallpaper, settings.appearance.wallpaper);
       expect(decoded.appearance.wallpaperShade, .4);
-      expect(decoded.appearance.styleOf(SurfaceArea.header).blur, 9);
-      expect(decoded.appearance.styleOf(SurfaceArea.header).opacity, .3);
-      expect(decoded.appearance.styleOf(SurfaceArea.wifi).opacity, .88);
     },
   );
 

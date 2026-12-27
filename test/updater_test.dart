@@ -7,6 +7,31 @@ import 'package:autolink/src/updater.dart';
 import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+// Route only the metadata requests to a local server in these tests.
+class _DirectClient extends HttpOverrides {}
+
+class _MetadataClient implements HttpClient {
+  _MetadataClient(this.inner, this.port, this.requests);
+  final HttpClient inner;
+  final int port;
+  final List<Uri> requests;
+
+  @override
+  set connectionTimeout(Duration? value) => inner.connectionTimeout = value;
+  @override
+  set userAgent(String? value) => inner.userAgent = value;
+  @override
+  Future<HttpClientRequest> getUrl(Uri url) {
+    requests.add(url);
+    return inner.getUrl(Uri.http('127.0.0.1:$port', url.path));
+  }
+
+  @override
+  void close({bool force = false}) => inner.close(force: force);
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
 void main() {
   final fixture = utf8.encode('test-only installer bytes, not an executable');
   final hash = sha256.convert(fixture);
@@ -85,6 +110,36 @@ void main() {
       );
     }
   });
+
+  for (final status in [200, 403, 429, 502]) {
+    test(
+      'release API HTTP $status uses only the necessary endpoints',
+      () async {
+        final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+        addTearDown(() => server.close(force: true));
+        final urls = <Uri>[];
+        server.listen((request) async {
+          final api = request.uri.path.startsWith('/repos/');
+          request.response.statusCode = api ? status : 200;
+          request.response.write(jsonEncode(release()));
+          await request.response.close();
+        });
+        final result = await HttpOverrides.runZoned(
+          () => const ReleaseUpdateService().check(installed),
+          createHttpClient: (context) => _MetadataClient(
+            _DirectClient().createHttpClient(context),
+            server.port,
+            urls,
+          ),
+        );
+        expect(result.update!.version.toString(), '1.10.0');
+        expect(urls.map((uri) => uri.toString()), [
+          'https://api.github.com/repos/BLxieFox/AutoLink/releases/latest',
+          if (status != 200) 'https://github.com/BLxieFox/AutoLink/releases/latest/download/AutoLink-update.json',
+        ]);
+      },
+    );
+  }
 
   test('restricts redirects to approved HTTPS hosts and ports', () {
     expect(

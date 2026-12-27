@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -135,23 +136,25 @@ class ReleaseUpdateService {
     ..userAgent = 'AutoLink Windows updater';
 
   Future<ReleaseCheck> check(ReleaseVersion installed) async {
+    try {
+      return await _readRelease(installed, useManifest: false);
+    } on IOException {
+      // Network failures and HTTP errors can affect only the GitHub API.
+    } on TimeoutException {
+      // The release asset uses a different host and a fresh connection.
+    }
+    return _readRelease(installed, useManifest: true);
+  }
+
+  Future<ReleaseCheck> _readRelease(
+    ReleaseVersion installed, {
+    required bool useManifest,
+  }) async {
     final client = _client();
     try {
       return await (() async {
-        final request = await client.getUrl(
-          Uri.https('api.github.com', '/repos/$updateProject/releases/latest'),
-        );
-        request.followRedirects = false;
-        request.headers.set(
-          HttpHeaders.acceptHeader,
-          'application/vnd.github+json',
-        );
-        request.headers.set(HttpHeaders.cacheControlHeader, 'no-cache');
-        var response = await request.close();
-        // Shared campus egress can exhaust GitHub's unauthenticated API quota.
-        // Use the same release schema from the latest stable release asset.
-        if (response.statusCode == 403 || response.statusCode == 429) {
-          await response.listen(null).cancel();
+        final HttpClientResponse response;
+        if (useManifest) {
           final (asset, _) = await _downloadResponse(
             client,
             Uri.https(
@@ -161,9 +164,24 @@ class ReleaseUpdateService {
             null,
           );
           response = asset;
+        } else {
+          final request = await client.getUrl(
+            Uri.https(
+              'api.github.com',
+              '/repos/$updateProject/releases/latest',
+            ),
+          );
+          request.followRedirects = false;
+          request.headers.set(
+            HttpHeaders.acceptHeader,
+            'application/vnd.github+json',
+          );
+          request.headers.set(HttpHeaders.cacheControlHeader, 'no-cache');
+          response = await request.close();
         }
         if (response.statusCode != 200) {
-          throw HttpException('GitHub API HTTP ${response.statusCode}');
+          await response.listen(null).cancel();
+          throw HttpException('Release metadata HTTP ${response.statusCode}');
         }
         final data = BytesBuilder(copy: false);
         await for (final chunk in response.timeout(_idleTimeout)) {
@@ -176,7 +194,7 @@ class ReleaseUpdateService {
           jsonDecode(utf8.decode(data.takeBytes())) as Map<String, dynamic>,
           installed,
         );
-      })().timeout(const Duration(seconds: 25));
+      })().timeout(Duration(seconds: useManifest ? 15 : 10));
     } finally {
       client.close(force: true);
     }
