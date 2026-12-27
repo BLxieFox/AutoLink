@@ -200,12 +200,12 @@ void main() {
       await tap('CPU 利用率');
       await tap('内存利用率');
       await tap('断网预警');
-      await tap('语音播报断网时间');
+      expect(c.profile.modes.island.alerts, true);
+      expect(find.textContaining('语音播报'), findsNothing);
       await tap('断网预警');
       final config = c.profile.modes.island;
       expect(config.alerts, false);
       expect(config.pinned, true);
-      expect(config.speech, false);
       expect(config.text, '工作中');
       expect(config.fields, containsAll(IslandField.values));
       expect(tester.takeException(), isNull);

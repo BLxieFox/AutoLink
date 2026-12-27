@@ -513,19 +513,18 @@ class LinkController extends ChangeNotifier {
     }
   }
 
-  void _syncIsland({Duration? recoveredAfter, bool announce = false}) {
+  void _syncIsland({Duration? recoveredAfter}) {
     final settings = profile.modes.island;
     final start = settings.alerts && websiteOutageConfirmed
         ? _outages.firstOrNull?.detectedAt
         : null;
-    unawaited(_sendIsland(settings, start, recoveredAfter, announce));
+    unawaited(_sendIsland(settings, start, recoveredAfter));
   }
 
   Future<void> _sendIsland(
     IslandSettings settings,
     DateTime? start,
     Duration? duration,
-    bool announce,
   ) async {
     try {
       await desktop?.configureIsland(
@@ -533,7 +532,6 @@ class LinkController extends ChangeNotifier {
         animations: profile.appearance.animations,
         offlineSince: start,
         recoveredAfter: duration,
-        announce: announce && settings.speech,
       );
     } catch (_) {
       // A display failure must never delay or disable automatic recovery.
@@ -685,14 +683,10 @@ class LinkController extends ChangeNotifier {
         ++_websiteFailures;
       }
     }
-    final continuing =
-        _outages.isNotEmpty && _outages.first.recoveredAt == null;
     _updateOutages(wasOutage: wasOutage, reachable: reachable, at: checkedAt);
     if (websiteOutageConfirmed != wasOutage && profile.modes.island.alerts) {
-      // Resume an existing incident silently. Only new transitions speak.
       _syncIsland(
         recoveredAfter: reachable ? lastRecoveryTime ?? Duration.zero : null,
-        announce: reachable || !continuing,
       );
     }
     for (final MapEntry(key: target, value: result) in websiteResults.entries) {

@@ -2099,12 +2099,6 @@ class _WorkspaceState extends State<Workspace> {
             options.alerts,
             editable ? (on) => change(options.copyWith(alerts: on)) : null,
           ),
-          if (options.alerts)
-            toggle(
-              '语音播报断网时间',
-              options.speech,
-              editable ? (on) => change(options.copyWith(speech: on)) : null,
-            ),
           toggle(
             '常驻显示',
             options.pinned,

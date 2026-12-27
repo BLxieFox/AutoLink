@@ -91,8 +91,6 @@ IslandOptions ReadIslandOptions(const flutter::EncodableMap& map) {
   options.alerts = flag("alerts");
   options.pinned = flag("pinned");
   options.animations = flag("animations");
-  options.speech = flag("speech");
-  options.announce = flag("announce");
   options.since = get("since").TryGetLongValue().value_or(0);
   options.duration = get("duration").TryGetLongValue().value_or(-1);
   if (const auto* text = std::get_if<std::string>(&get("text"))) {

@@ -103,13 +103,11 @@ class Desktop {
     required bool animations,
     DateTime? offlineSince,
     Duration? recoveredAfter,
-    bool announce = false,
   }) => channel.invokeMethod<void>('configureIsland', {
     ...settings.toJson(),
     'animations': animations,
     'since': offlineSince?.millisecondsSinceEpoch,
     'duration': recoveredAfter?.inSeconds,
-    'announce': announce,
   });
 
   Future<void> islandTraffic(String down, String up) =>

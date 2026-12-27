@@ -14,14 +14,7 @@ import 'website_recovery_test.dart'
 class _Desktop extends FakeWifi {
   final running = <String>{};
   final islandFrames =
-      <
-        ({
-          IslandSettings settings,
-          DateTime? start,
-          Duration? recovery,
-          bool speak,
-        })
-      >[];
+      <({IslandSettings settings, DateTime? start, Duration? recovery})>[];
   final islandRates = <(String, String)>[];
   @override
   Future<void> configureIsland(
@@ -29,13 +22,11 @@ class _Desktop extends FakeWifi {
     required bool animations,
     DateTime? offlineSince,
     Duration? recoveredAfter,
-    bool announce = false,
   }) async {
     islandFrames.add((
       settings: settings,
       start: offlineSince,
       recovery: recoveredAfter,
-      speak: announce,
     ));
   }
 
@@ -153,7 +144,6 @@ void main() {
     const options = IslandSettings(
       pinned: true,
       alerts: false,
-      speech: false,
       text: '你好',
       fields: {
         IslandField.text,
@@ -202,7 +192,6 @@ void main() {
       expect(desktop.islandFrames, hasLength(1));
       await c.refreshWebsite();
       expect(desktop.islandFrames.last.start, now);
-      expect(desktop.islandFrames.last.speak, true);
       expect(desktop.islandFrames.last.settings.pinned, false);
       now = now.add(const Duration(seconds: 9));
       await c.refreshWebsite();
@@ -213,7 +202,6 @@ void main() {
       expect(desktop.islandFrames, hasLength(3));
       expect(desktop.islandFrames.last.start, isNull);
       expect(desktop.islandFrames.last.recovery, const Duration(seconds: 9));
-      expect(desktop.islandFrames.last.speak, true);
     },
   );
 
@@ -242,7 +230,6 @@ void main() {
 
       await update(pinned.copyWith(alerts: true));
       expect(d.islandFrames.last.start, isNotNull);
-      expect(d.islandFrames.last.speak, false);
       await update(pinned);
       expect(d.islandFrames.last.start, isNull);
       expect(d.islandFrames.last.settings.pinned, true);
@@ -254,20 +241,28 @@ void main() {
     },
   );
 
-  test('silent alerts never request speech', () async {
-    final (c, d, _, sites) = await start(
-      const ModeSettings(
-        island: IslandSettings(alerts: true, speech: false),
-        manual: MonitorMode.game,
-      ),
-    );
-    await c.refreshWebsite();
-    await c.refreshWebsite();
-    sites.respond = (_) => available;
-    await c.refreshWebsite();
-    expect(d.islandFrames, hasLength(3));
-    expect(d.islandFrames.any((frame) => frame.speak), false);
-  });
+  test(
+    'old speech preference is discarded without disabling visual alerts',
+    () {
+      final legacy =
+          jsonDecode(const Profile().encode()) as Map<String, dynamic>;
+      legacy['modes']['island'] = {
+        'alerts': true,
+        'speech': true,
+        'pinned': true,
+        'text': '测试',
+        'fields': ['text', 'clock'],
+      };
+      final config = Profile.decode(jsonEncode(legacy));
+      final island = config.modes.island;
+      expect(island.alerts, isTrue);
+      expect(island.pinned, isTrue);
+      expect(island.text, '测试');
+      expect(island.fields, {IslandField.text, IslandField.clock});
+      expect(island.toJson(), isNot(contains('speech')));
+      expect(config.encode(), isNot(contains('"speech"')));
+    },
+  );
 
   test('upload and download deltas handle counter resets independently', () {
     final meter = DownloadMeter();

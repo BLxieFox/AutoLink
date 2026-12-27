@@ -114,7 +114,6 @@ enum IslandField {
 class IslandSettings {
   const IslandSettings({
     this.alerts = false,
-    this.speech = true,
     this.pinned = false,
     this.text = 'AutoLink',
     this.fields = const {
@@ -124,7 +123,7 @@ class IslandSettings {
     },
   });
 
-  final bool alerts, speech, pinned;
+  final bool alerts, pinned;
   final String text;
   final Set<IslandField> fields;
   bool get needsTraffic =>
@@ -134,13 +133,11 @@ class IslandSettings {
 
   IslandSettings copyWith({
     bool? alerts,
-    bool? speech,
     bool? pinned,
     String? text,
     Set<IslandField>? fields,
   }) => IslandSettings(
     alerts: alerts ?? this.alerts,
-    speech: speech ?? this.speech,
     pinned: pinned ?? this.pinned,
     text: text ?? this.text,
     fields: fields == null || fields.isEmpty
@@ -150,7 +147,6 @@ class IslandSettings {
 
   Map<String, Object> toJson() => {
     'alerts': alerts,
-    'speech': speech,
     'pinned': pinned,
     'text': text,
     'fields': [
@@ -165,7 +161,6 @@ class IslandSettings {
     final text = data['text'];
     return const IslandSettings().copyWith(
       alerts: data['alerts'] == true,
-      speech: data['speech'] != false,
       pinned: data['pinned'] == true,
       text:
           text is String &&

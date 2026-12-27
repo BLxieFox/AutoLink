@@ -8,9 +8,7 @@
 struct IslandOptions {
   bool alerts = false;
   bool pinned = false;
-  bool speech = false;
   bool animations = true;
-  bool announce = false;
   int64_t since = 0;      // Unix milliseconds, zero when online.
   int64_t duration = -1;  // Recovery event only, in seconds.
   std::wstring text;

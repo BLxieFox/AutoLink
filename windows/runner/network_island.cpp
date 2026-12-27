@@ -2,20 +2,10 @@
 
 #include <windows.h>
 #include <gdiplus.h>
-#include <sapi.h>
-#pragma warning(push)
-// This SDK's sphelper.h calls GetVersionExW in an unrelated inline helper.
-#pragma warning(disable : 4996)
-#include <sphelper.h>
-#pragma warning(pop)
-
 #include <algorithm>
 #include <chrono>
 #include <cmath>
-#include <condition_variable>
-#include <deque>
-#include <mutex>
-#include <thread>
+#include <ctime>
 #include <vector>
 
 namespace {
@@ -30,103 +20,24 @@ int64_t NowMs() {
       std::chrono::system_clock::now().time_since_epoch()).count();
 }
 
-std::wstring TimeOfDay(int64_t ms, bool spoken = false) {
+std::wstring TimeOfDay(int64_t ms) {
   const time_t seconds = static_cast<time_t>(ms / 1000);
   tm local{};
   localtime_s(&local, &seconds);
   wchar_t value[32]{};
-  swprintf_s(value, spoken ? L"%d点%d分%d秒" : L"%02d:%02d:%02d",
+  swprintf_s(value, L"%02d:%02d:%02d",
              local.tm_hour, local.tm_min, local.tm_sec);
   return value;
 }
 
-std::wstring Elapsed(int64_t sec, bool spoken = false) {
+std::wstring Elapsed(int64_t sec) {
   const auto hours = sec / 3600;
   const int minutes = static_cast<int>((sec / 60) % 60);
   const int seconds = static_cast<int>(sec % 60);
-  if (spoken) {
-    std::wstring result;
-    if (hours) result += std::to_wstring(hours) + L"小时";
-    if (minutes) result += std::to_wstring(minutes) + L"分";
-    return result + std::to_wstring(seconds) + L"秒";
-  }
   wchar_t value[32]{};
   swprintf_s(value, L"%02d:%02d", minutes, seconds);
   return (hours ? std::to_wstring(hours) + L":" : L"") + value;
 }
-
-// The speech engine can take a while to load. Keep it off the platform thread
-// and release it as soon as the last queued announcement has finished.
-class Announcer {
- public:
-  ~Announcer() {
-    if (!worker_.joinable()) return;
-    {
-      std::lock_guard<std::mutex> lock(mutex_);
-      stop_ = true;
-    }
-    wake_.notify_one();
-    worker_.join();
-  }
-  void Say(std::wstring text) {
-    if (!worker_.joinable()) worker_ = std::thread([this] { Run(); });
-    {
-      std::lock_guard<std::mutex> lock(mutex_);
-      if (queue_.size() >= 2) queue_.clear();
-      queue_.push_back(std::move(text));
-    }
-    wake_.notify_one();
-  }
-  void Cancel() {
-    std::lock_guard<std::mutex> lock(mutex_);
-    queue_.clear();
-    ++generation_;
-  }
-
- private:
-  void Run() {
-    if (FAILED(CoInitializeEx(nullptr, COINIT_MULTITHREADED))) return;
-    std::unique_lock<std::mutex> lock(mutex_);
-    while (true) {
-      wake_.wait(lock, [this] { return stop_ || !queue_.empty(); });
-      if (stop_) break;
-      auto text = std::move(queue_.front());
-      queue_.pop_front();
-      const auto generation = generation_;
-      lock.unlock();
-      ISpVoice* voice = nullptr;
-      if (SUCCEEDED(CoCreateInstance(CLSID_SpVoice, nullptr, CLSCTX_INPROC_SERVER,
-                                     IID_PPV_ARGS(&voice)))) {
-        ISpObjectToken* token = nullptr;
-        if (SUCCEEDED(SpFindBestToken(SPCAT_VOICES, L"Language=804", nullptr, &token))) {
-          voice->SetVoice(token);
-          token->Release();
-        }
-        lock.lock();
-        const bool play = !stop_ && generation == generation_;
-        lock.unlock();
-        if (play && SUCCEEDED(voice->Speak(text.c_str(), SPF_ASYNC | SPF_IS_NOT_XML, nullptr))) {
-          while (voice->WaitUntilDone(50) == S_FALSE) {
-            std::lock_guard<std::mutex> guard(mutex_);
-            if (stop_ || generation != generation_) {
-              voice->Speak(nullptr, SPF_ASYNC | SPF_PURGEBEFORESPEAK, nullptr);
-              break;
-            }
-          }
-        }
-        voice->Release();
-      }
-      lock.lock();
-    }
-    CoUninitialize();
-  }
-  std::thread worker_;
-  std::mutex mutex_;
-  std::condition_variable wake_;
-  bool stop_ = false;
-  unsigned generation_ = 0;
-  std::deque<std::wstring> queue_;
-};
 
 uint64_t Ticks(FILETIME t) {
   return (static_cast<uint64_t>(t.dwHighDateTime) << 32) | t.dwLowDateTime;
@@ -190,7 +101,6 @@ struct NetworkIsland::State {
   HWND window = nullptr;
   ULONG_PTR graphics = 0;
   IslandOptions config;
-  Announcer announcer;
   Mode mode = Mode::hidden, previous = Mode::hidden;
   Clock::time_point started{};
   float width = 42, height = 12, opacity = 0;
@@ -466,22 +376,15 @@ bool NetworkIsland::Configure(const IslandOptions& options) {
   auto& s = *state_;
   const auto old_since = s.config.since;
   s.config = options;
-  if (!options.alerts || !options.speech) s.announcer.Cancel();
   s.Sample();
   s.Metrics();
   if (options.alerts && options.since > 0) {
     s.since = options.since;
     if (old_since == s.since && (s.mode == Mode::lost || s.mode == Mode::compact)) return true;
-    if (options.speech && options.announce) {
-      s.announcer.Say(L"网络已断开，断网时间" + TimeOfDay(s.since, true));
-    }
     return s.Show(Mode::lost);
   }
   if (options.alerts && options.duration >= 0 && old_since > 0) {
     s.duration = options.duration;
-    if (options.speech && options.announce) {
-      s.announcer.Say(L"网络已恢复，断网持续" + Elapsed(s.duration, true));
-    }
     return s.Show(Mode::restored);
   }
   return s.Show(s.Idle());
