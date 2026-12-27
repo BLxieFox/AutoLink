@@ -111,9 +111,113 @@ enum IslandField {
   final String label;
 }
 
+class IslandStyle {
+  const IslandStyle({
+    this.background = 0x090a0d,
+    this.foreground = 0xf6f7fa,
+    this.accent = 0x5de4a3,
+    this.warning = 0xff8069,
+    this.opacity = 100,
+    this.width = 100,
+    this.height = 100,
+    this.font = 13,
+    this.radius = 32,
+    this.x = 50,
+    this.y = 0,
+    this.seconds = 3,
+    this.bold = false,
+    this.shadow = true,
+    this.colorful = true,
+  });
+  final int background, foreground, accent, warning;
+  final int opacity, width, height, font, radius, x, y, seconds;
+  final bool bold, shadow, colorful;
+
+  IslandStyle copyWith({
+    int? background,
+    int? foreground,
+    int? accent,
+    int? warning,
+    int? opacity,
+    int? width,
+    int? height,
+    int? font,
+    int? radius,
+    int? x,
+    int? y,
+    int? seconds,
+    bool? bold,
+    bool? shadow,
+    bool? colorful,
+  }) => IslandStyle(
+    background: background ?? this.background,
+    foreground: foreground ?? this.foreground,
+    accent: accent ?? this.accent,
+    warning: warning ?? this.warning,
+    opacity: opacity ?? this.opacity,
+    width: width ?? this.width,
+    height: height ?? this.height,
+    font: font ?? this.font,
+    radius: radius ?? this.radius,
+    x: x ?? this.x,
+    y: y ?? this.y,
+    seconds: seconds ?? this.seconds,
+    bold: bold ?? this.bold,
+    shadow: shadow ?? this.shadow,
+    colorful: colorful ?? this.colorful,
+  );
+
+  Map<String, Object> toJson() => {
+    'background': background,
+    'foreground': foreground,
+    'accent': accent,
+    'warning': warning,
+    'opacity': opacity,
+    'width': width,
+    'height': height,
+    'font': font,
+    'radius': radius,
+    'x': x,
+    'y': y,
+    'seconds': seconds,
+    'bold': bold,
+    'shadow': shadow,
+    'colorful': colorful,
+  };
+
+  factory IslandStyle.fromJson(Object? data) {
+    const defaults = IslandStyle();
+    if (data is! Map) return defaults;
+    int read(String key, int fallback, int low, int high) {
+      final value = data[key];
+      return value is int ? value.clamp(low, high) : fallback;
+    }
+
+    return IslandStyle(
+      background: read('background', defaults.background, 0, 16777215),
+      foreground: read('foreground', defaults.foreground, 0, 16777215),
+      accent: read('accent', defaults.accent, 0, 16777215),
+      warning: read('warning', defaults.warning, 0, 16777215),
+      opacity: read('opacity', defaults.opacity, 0, 100),
+      width: read('width', defaults.width, 65, 180),
+      height: read('height', defaults.height, 75, 180),
+      font: read('font', defaults.font, 10, 22),
+      radius: read('radius', defaults.radius, 0, 72),
+      x: read('x', defaults.x, 0, 100),
+      y: read('y', defaults.y, 0, 100),
+      seconds: read('seconds', defaults.seconds, 1, 10),
+      bold: data['bold'] == true,
+      shadow: data['shadow'] != false,
+      colorful: data['colorful'] != false,
+    );
+  }
+}
+
 class IslandSettings {
   const IslandSettings({
     this.alerts = false,
+    this.modeAlerts = true,
+    this.style = const IslandStyle(),
     this.pinned = false,
     this.text = 'AutoLink',
     this.fields = const {
@@ -123,7 +227,8 @@ class IslandSettings {
     },
   });
 
-  final bool alerts, pinned;
+  final bool alerts, pinned, modeAlerts;
+  final IslandStyle style;
   final String text;
   final Set<IslandField> fields;
   bool get needsTraffic =>
@@ -133,11 +238,15 @@ class IslandSettings {
 
   IslandSettings copyWith({
     bool? alerts,
+    bool? modeAlerts,
+    IslandStyle? style,
     bool? pinned,
     String? text,
     Set<IslandField>? fields,
   }) => IslandSettings(
     alerts: alerts ?? this.alerts,
+    modeAlerts: modeAlerts ?? this.modeAlerts,
+    style: style ?? this.style,
     pinned: pinned ?? this.pinned,
     text: text ?? this.text,
     fields: fields == null || fields.isEmpty
@@ -147,6 +256,8 @@ class IslandSettings {
 
   Map<String, Object> toJson() => {
     'alerts': alerts,
+    'modeAlerts': modeAlerts,
+    'style': style.toJson(),
     'pinned': pinned,
     'text': text,
     'fields': [
@@ -161,6 +272,8 @@ class IslandSettings {
     final text = data['text'];
     return const IslandSettings().copyWith(
       alerts: data['alerts'] == true,
+      modeAlerts: data['modeAlerts'] != false,
+      style: IslandStyle.fromJson(data['style']),
       pinned: data['pinned'] == true,
       text:
           text is String &&

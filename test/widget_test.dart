@@ -29,6 +29,14 @@ class _Desktop extends Desktop {
     _TestGame('42', 'Ocean Trek'),
     _TestGame('123', 'Paper City'),
   ];
+  IslandStyle? previewStyle;
+  String? previewSample;
+  @override
+  Future<void> previewIslandStyle(IslandStyle style, String sample) async {
+    previewStyle = style;
+    previewSample = sample;
+  }
+
   int previews = 0;
   @override
   Future<void> previewIsland() async {
@@ -208,6 +216,71 @@ void main() {
       expect(config.pinned, true);
       expect(config.text, '工作中');
       expect(config.fields, containsAll(IslandField.values));
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'island style edits preview, cancel, save and reset without changing flags',
+    (tester) async {
+      tester.view.physicalSize = const Size(635, 490);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final desktop = _Desktop();
+      final c = LinkController(
+        MemoryStore(profile),
+        FakeNetwork(),
+        poll: false,
+      );
+      addTearDown(c.dispose);
+      await c.initialize(checkOnLoad: false);
+      await tester.pumpWidget(AutoLinkApp(controller: c, desktop: desktop));
+      await tester.pumpAndSettle();
+      Future<void> tap(String label) async {
+        final target = find.text(label).last;
+        await tester.ensureVisible(target);
+        await tester.pumpAndSettle();
+        await tester.tap(target);
+        await tester.pumpAndSettle();
+      }
+
+      await tap('连接设置');
+      await tap('模式切换提示');
+      expect(c.profile.modes.island.modeAlerts, false);
+      await tap('自定义外观');
+      await tap('字体色');
+      await tester.enterText(find.byType(TextField), '#553311');
+      await tester.pumpAndSettle();
+      await tap('确定');
+      await tap('模式');
+      await tap('屏幕预览');
+      expect(desktop.previewStyle?.foreground, 0x553311);
+      expect(desktop.previewSample, 'game');
+      await tap('取消');
+      expect(
+        c.profile.modes.island.style.foreground,
+        const IslandStyle().foreground,
+      );
+      tester.view.physicalSize = const Size(1120, 800);
+      await tester.pumpAndSettle();
+      await tap('自定义外观');
+      await tap('加粗文字');
+      await tap('尺寸与位置');
+      await tap('右上');
+      await tap('保存');
+      final style = c.profile.modes.island.style;
+      expect(style.bold, true);
+      expect(style.x, 100);
+      expect(style.y, 0);
+      await tap('自定义外观');
+      await tap('恢复默认');
+      await tap('保存');
+      expect(
+        c.profile.modes.island.style.toJson(),
+        const IslandStyle().toJson(),
+      );
+      expect(c.profile.modes.island.modeAlerts, false);
       expect(tester.takeException(), isNull);
     },
   );

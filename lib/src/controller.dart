@@ -370,10 +370,10 @@ class LinkController extends ChangeNotifier {
           !listEquals(oldSettings.games, next.modes.games)) {
         _syncGameRules();
       }
-      _modeChanged(oldMode);
       if (animationsChanged || oldSettings.island != next.modes.island) {
         _syncIsland();
       }
+      _modeChanged(oldMode);
       if (oldMode == monitorMode &&
           (oldSettings.overlay != next.modes.overlay ||
               oldSettings.island.needsTraffic !=
@@ -489,7 +489,7 @@ class LinkController extends ChangeNotifier {
       ActivityKind.info,
       _gameRunning ? '已检测到游戏进程' : '按手动模式设置监测',
     );
-    unawaited(_notifyMode(current));
+    if (profile.modes.island.modeAlerts) unawaited(_notifyMode(current));
     if (current == MonitorMode.game && downloadRechecking) {
       // Don't wait for a pending/ongoing daily-only long timeout. Preserve
       // normal failed rounds and the current recovery/incident state.

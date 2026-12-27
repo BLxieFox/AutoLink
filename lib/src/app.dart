@@ -8,6 +8,7 @@ import 'activity.dart';
 import 'connectivity_strip.dart';
 import 'controller.dart';
 import 'desktop.dart';
+import 'island_style_dialog.dart';
 import 'process_picker.dart';
 import 'updater.dart';
 import 'outages.dart';
@@ -2080,6 +2081,26 @@ class _WorkspaceState extends State<Workspace> {
             children: [
               Expanded(child: section('灵动岛')),
               TextButton.icon(
+                onPressed: !editable
+                    ? null
+                    : () async {
+                        final next = await showDialog<IslandStyle>(
+                          context: context,
+                          builder: (_) => IslandStyleDialog(
+                            options: options,
+                            preview: desktop.previewIslandStyle,
+                          ),
+                        );
+                        if (next != null && mounted && editable) {
+                          await change(
+                            c.profile.modes.island.copyWith(style: next),
+                          );
+                        }
+                      },
+                icon: const Icon(Icons.tune_rounded, size: 18),
+                label: const Text('自定义外观'),
+              ),
+              TextButton.icon(
                 onPressed: !editable || c.websiteOutageConfirmed
                     ? null
                     : () async {
@@ -2098,6 +2119,11 @@ class _WorkspaceState extends State<Workspace> {
             '断网预警',
             options.alerts,
             editable ? (on) => change(options.copyWith(alerts: on)) : null,
+          ),
+          toggle(
+            '模式切换提示',
+            options.modeAlerts,
+            editable ? (on) => change(options.copyWith(modeAlerts: on)) : null,
           ),
           toggle(
             '常驻显示',

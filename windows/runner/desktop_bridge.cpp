@@ -77,6 +77,42 @@ std::wstring FromUtf8(const std::string& text) {
   return wide;
 }
 
+IslandStyle ReadIslandStyle(const flutter::EncodableMap& map) {
+  IslandStyle style;
+  const auto field = map.find(Value("style"));
+  if (field == map.end()) return style;
+  const auto* values = std::get_if<flutter::EncodableMap>(&field->second);
+  if (!values) return style;
+  const auto read = [values](const char* name, int& target, int low, int high) {
+    const auto it = values->find(Value(name));
+    if (it == values->end()) return;
+    const auto n = it->second.TryGetLongValue();
+    if (n && *n >= low && *n <= high) target = static_cast<int>(*n);
+  };
+  const auto flag = [values](const char* name, bool& target) {
+    const auto it = values->find(Value(name));
+    if (it != values->end()) {
+      if (const auto* v = std::get_if<bool>(&it->second)) target = *v;
+    }
+  };
+  read("background", style.background, 0, 0xffffff);
+  read("foreground", style.foreground, 0, 0xffffff);
+  read("accent", style.accent, 0, 0xffffff);
+  read("warning", style.warning, 0, 0xffffff);
+  read("opacity", style.opacity, 0, 100);
+  read("width", style.width, 65, 180);
+  read("height", style.height, 75, 180);
+  read("font", style.font, 10, 22);
+  read("radius", style.radius, 0, 72);
+  read("x", style.x, 0, 100);
+  read("y", style.y, 0, 100);
+  read("seconds", style.seconds, 1, 10);
+  flag("bold", style.bold);
+  flag("shadow", style.shadow);
+  flag("colorful", style.colorful);
+  return style;
+}
+
 IslandOptions ReadIslandOptions(const flutter::EncodableMap& map) {
   const auto get = [&map](const char* key) -> const Value& {
     static const Value empty;
@@ -88,6 +124,8 @@ IslandOptions ReadIslandOptions(const flutter::EncodableMap& map) {
     return value && *value;
   };
   IslandOptions options;
+  options.style = ReadIslandStyle(map);
+  options.mode_alerts = flag("modeAlerts");
   options.alerts = flag("alerts");
   options.pinned = flag("pinned");
   options.animations = flag("animations");
@@ -313,19 +351,8 @@ DesktopBridge::DesktopBridge(HWND window, flutter::BinaryMessenger* messenger)
       else result->Error("games", "Could not check running processes.");
     } else if (method == "notifyMode") {
       const auto* game = call.arguments() ? std::get_if<bool>(call.arguments()) : nullptr;
-      if (game && has_tray_) {
-        NOTIFYICONDATAW notice{};
-        notice.cbSize = sizeof(notice);
-        notice.hWnd = window_;
-        notice.uID = icon_.uID;
-        notice.uFlags = NIF_INFO;
-        notice.dwInfoFlags = NIIF_INFO;
-        wcscpy_s(notice.szInfoTitle, L"AutoLink");
-        wcscpy_s(notice.szInfo, *game ? L"\u5DF2\u5207\u6362\u5230\u6E38\u620F\u6A21\u5F0F"
-            : L"\u5DF2\u5207\u6362\u5230\u65E5\u5E38\u6A21\u5F0F");
-        Shell_NotifyIconW(NIM_MODIFY, &notice);
-      }
-      result->Success();
+      if (game && island_.NotifyMode(*game)) result->Success();
+      else result->Error("island", "Could not display mode.");
     } else if (method == "pickGame" || method == "pickWallpaper") {
       PickFile(window_, method == "pickGame", *result);
     } else if (method == "configureIsland") {
@@ -333,6 +360,18 @@ DesktopBridge::DesktopBridge(HWND window, flutter::BinaryMessenger* messenger)
           std::get_if<flutter::EncodableMap>(call.arguments()) : nullptr;
       if (args && island_.Configure(ReadIslandOptions(*args))) result->Success();
       else result->Error("island", "Could not configure network island.");
+    } else if (method == "previewIslandStyle") {
+      const auto* args = call.arguments() ?
+          std::get_if<flutter::EncodableMap>(call.arguments()) : nullptr;
+      if (args) {
+        const auto it = args->find(Value("sample"));
+        const auto* sample = it == args->end() ? nullptr : std::get_if<std::string>(&it->second);
+        if (sample && island_.PreviewStyle(ReadIslandStyle(*args), *sample)) {
+          result->Success();
+          return;
+        }
+      }
+      result->Error("island", "Could not preview style.");
     } else if (method == "previewIsland") {
       if (island_.Preview()) result->Success();
       else result->Error("island", "Could not preview network island.");

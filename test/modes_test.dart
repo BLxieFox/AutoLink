@@ -264,6 +264,73 @@ void main() {
     },
   );
 
+  test('legacy island keeps mode hints and style settings survive saving', () {
+    expect(IslandSettings.fromJson({'pinned': true}).modeAlerts, true);
+    const look = IslandStyle(
+      background: 0x282b33,
+      foreground: 0xfedcba,
+      accent: 0x1244aa,
+      warning: 0xdd5120,
+      opacity: 58,
+      width: 150,
+      height: 90,
+      radius: 14,
+      font: 16,
+      x: 3,
+      y: 94,
+      seconds: 6,
+      bold: true,
+      shadow: false,
+      colorful: false,
+    );
+    const mode = ModeSettings(
+      island: IslandSettings(style: look, modeAlerts: false),
+    );
+    final saved = Profile.decode(const Profile(modes: mode).encode());
+    expect(saved.modes.island.modeAlerts, false);
+    expect(saved.modes.island.style.toJson(), look.toJson());
+    final damaged = IslandStyle.fromJson({
+      'opacity': 900,
+      'width': -1,
+      'y': 190,
+      'x': 'bad',
+      'font': 200,
+    });
+    expect(damaged.opacity, 100);
+    expect(damaged.width, 65);
+    expect(damaged.y, 100);
+    expect(damaged.x, 50);
+    expect(damaged.font, 22);
+  });
+
+  test(
+    'mode notices can be muted without disabling game rules or pinned content',
+    () async {
+      final (c, d, _, _) = await start(
+        const ModeSettings(
+          games: ['active.exe'],
+          island: IslandSettings(modeAlerts: false, pinned: true),
+        ),
+      );
+      d.running.add('active.exe');
+      await c.refreshGameMode();
+      expect(c.monitorMode, MonitorMode.game);
+      expect(c.profile.modes.island.pinned, true);
+      expect(d.notices, isEmpty);
+      await c.save(
+        c.profile.copyWith(
+          modes: c.profile.modes.copyWith(
+            island: c.profile.modes.island.copyWith(modeAlerts: true),
+          ),
+        ),
+        affectsConnection: false,
+      );
+      d.running.clear();
+      await c.refreshGameMode();
+      expect(d.notices, [MonitorMode.daily]);
+    },
+  );
+
   test('upload and download deltas handle counter resets independently', () {
     final meter = DownloadMeter();
     expect(

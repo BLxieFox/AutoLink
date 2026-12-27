@@ -113,6 +113,12 @@ class Desktop {
   Future<void> islandTraffic(String down, String up) =>
       channel.invokeMethod<void>('islandTraffic', [down, up]);
 
+  Future<void> previewIslandStyle(IslandStyle style, String sample) =>
+      channel.invokeMethod<void>('previewIslandStyle', {
+        'style': style.toJson(),
+        'sample': sample,
+      });
+
   Future<void> previewIsland() => channel.invokeMethod<void>('previewIsland');
 
   Future<void> showTrafficOverlay(List<String>? lines) =>
