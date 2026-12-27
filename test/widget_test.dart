@@ -7,6 +7,7 @@ import 'package:autolink/src/glass.dart';
 import 'package:autolink/src/outages.dart';
 import 'package:autolink/src/profile.dart';
 import 'package:autolink/src/srun.dart';
+import 'package:autolink/src/steam.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -14,7 +15,21 @@ import 'controller_test.dart' show MemoryStore, FakeNetwork, profile;
 import 'outages_test.dart' show MemoryOutages;
 import 'website_recovery_test.dart' show FakeWebsite, available;
 
+class _TestGame extends SteamGame {
+  const _TestGame(String id, String title) : super(id, title, '');
+  @override
+  Future<List<String>> executables() async => [
+    'sample-win64.exe',
+    'launcher.exe',
+  ];
+}
+
 class _Desktop extends Desktop {
+  @override
+  Future<List<SteamGame>> steamGames() async => const [
+    _TestGame('42', 'Ocean Trek'),
+    _TestGame('123', 'Paper City'),
+  ];
   Uri? openedPortal;
   @override
   Future<List<String>> runningExecutables() async => [
@@ -58,6 +73,83 @@ class _WifiDesktop extends _Desktop {
 }
 
 void main() {
+  testWidgets('bottom dock stays visible while scrolling and switching pages', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final c = LinkController(MemoryStore(profile), FakeNetwork(), poll: false);
+    addTearDown(c.dispose);
+    await c.initialize(checkOnLoad: false);
+    await tester.pumpWidget(AutoLinkApp(controller: c, desktop: _Desktop()));
+    final dock = find.byKey(const ValueKey('navigation-dock'));
+    for (final size in [const Size(1160, 790), const Size(620, 450)]) {
+      tester.view.physicalSize = size;
+      await tester.pumpAndSettle();
+      final rect = tester.getRect(dock);
+      expect(rect.center.dx, closeTo(size.width / 2, 1));
+      expect(rect.bottom, greaterThan(size.height - 20));
+      await tester.tap(find.text('连接设置'));
+      await tester.pumpAndSettle();
+      await tester.drag(
+        find.byType(SingleChildScrollView).first,
+        const Offset(0, -650),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.getRect(dock), rect);
+      expect(find.byType(Scrollbar), findsNothing);
+      expect(find.byType(RawScrollbar), findsNothing);
+      await tester.tap(find.text('连接总览'));
+      await tester.pumpAndSettle();
+      expect(find.text('实时连接监测'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    }
+  });
+
+  testWidgets(
+    'Steam search and executable selection save only checked process names',
+    (tester) async {
+      tester.view.physicalSize = const Size(1040, 780);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final c = LinkController(
+        MemoryStore(profile),
+        FakeNetwork(),
+        poll: false,
+      );
+      addTearDown(c.dispose);
+      await c.initialize(checkOnLoad: false);
+      await tester.pumpWidget(AutoLinkApp(controller: c, desktop: _Desktop()));
+      Future<void> tap(String text) async {
+        await tester.tap(find.text(text));
+        await tester.pumpAndSettle();
+      }
+
+      await tap('连接设置');
+      await tap('从 Steam 选择');
+      await tester.enterText(find.byType(TextField), 'OCEAN');
+      await tester.pumpAndSettle();
+      expect(find.text('Paper City'), findsNothing);
+      await tap('Ocean Trek');
+      await tap('sample-win64.exe');
+      await tester.tap(find.byTooltip('返回游戏库'));
+      await tester.pumpAndSettle();
+      expect(find.text('OCEAN'), findsOneWidget);
+      await tap('添加 1 个进程');
+      expect(c.profile.modes.games, ['sample-win64.exe']);
+      await tap('扫描运行中进程');
+      await tap('Steam 游戏');
+      await tester.enterText(find.byType(TextField), '123');
+      await tester.pumpAndSettle();
+      expect(find.text('Paper City'), findsOneWidget);
+      expect(find.text('Ocean Trek'), findsNothing);
+      await tap('取消');
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   testWidgets('tray releases the dashboard and shows fresh status on restore', (
     tester,
   ) async {

@@ -38,6 +38,9 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   int code = EXIT_SUCCESS;
   {
     flutter::DartProject project(L"data");
+    // Prefer the lower-memory desktop renderer for this always-on utility.
+    project.set_impeller_switch(flutter::ImpellerSwitch::Disabled);
+    project.set_gpu_preference(flutter::GpuPreference::LowPowerPreference);
     project.set_dart_entrypoint_arguments(std::move(arguments));
     FlutterWindow window(project, hidden);
     if (!window.Create(L"AutoLink", {85, 60}, {1220, 820})) {

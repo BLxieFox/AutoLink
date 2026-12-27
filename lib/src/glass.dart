@@ -1,7 +1,6 @@
 import 'dart:io';
 import 'dart:ui' show ImageFilter;
 
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import 'profile.dart';
@@ -92,13 +91,14 @@ class GlassScene extends StatelessWidget {
   }
 }
 
-class GlassFrame extends StatefulWidget {
+class GlassFrame extends StatelessWidget {
   const GlassFrame({
     super.key,
     required this.style,
     required this.radius,
     required this.liquid,
     this.keepStructure = false,
+    this.filterBackdrop = true,
     required this.child,
   });
   final SurfaceStyle style;
@@ -107,53 +107,28 @@ class GlassFrame extends StatefulWidget {
   final bool keepStructure;
   final Widget child;
 
-  @override
-  State<GlassFrame> createState() => _GlassFrameState();
-}
-
-class _GlassFrameState extends State<GlassFrame> {
-  final ValueNotifier<Offset?> _pointer = ValueNotifier(null);
-
-  @override
-  void dispose() {
-    _pointer.dispose();
-    super.dispose();
-  }
+  final bool filterBackdrop;
 
   @override
   Widget build(BuildContext context) {
     final dark = Theme.of(context).brightness == Brightness.dark;
-    final enabled = widget.style.blur > 0 && widget.style.opacity < 1;
-    if (!enabled && !widget.liquid && !widget.keepStructure) {
-      return widget.child;
-    }
-    return MouseRegion(
-      onHover: widget.liquid
-          ? (event) => _pointer.value = event.localPosition
-          : null,
-      onExit: widget.liquid ? (_) => _pointer.value = null : null,
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(widget.radius),
-        child: BackdropFilter(
-          enabled: enabled,
-          filter: ImageFilter.blur(
-            sigmaX: widget.style.blur,
-            sigmaY: widget.style.blur,
-          ),
-          child: CustomPaint(
-            painter: widget.liquid
-                ? _GlassSurfacePainter(
-                    radius: widget.radius,
-                    dark: dark,
-                    pointer: _pointer,
-                    opacity: widget.style.opacity,
-                  )
-                : null,
-            foregroundPainter: widget.liquid
-                ? _GlassRimPainter(widget.radius, dark, _pointer)
-                : null,
-            child: widget.child,
-          ),
+    final enabled = filterBackdrop && style.blur > 0 && style.opacity < 1;
+    if (!enabled && !liquid && !keepStructure) return child;
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(radius),
+      child: BackdropFilter(
+        enabled: enabled,
+        filter: ImageFilter.blur(sigmaX: style.blur, sigmaY: style.blur),
+        child: CustomPaint(
+          painter: liquid
+              ? _GlassSurfacePainter(
+                  radius: radius,
+                  dark: dark,
+                  opacity: style.opacity,
+                )
+              : null,
+          foregroundPainter: liquid ? _GlassRimPainter(radius, dark) : null,
+          child: child,
         ),
       ),
     );
@@ -229,12 +204,10 @@ class _GlassSurfacePainter extends CustomPainter {
   const _GlassSurfacePainter({
     required this.radius,
     required this.dark,
-    required this.pointer,
     required this.opacity,
-  }) : super(repaint: pointer);
+  });
   final double radius;
   final bool dark;
-  final ValueListenable<Offset?> pointer;
   final double opacity;
 
   @override
@@ -251,8 +224,7 @@ class _GlassSurfacePainter extends CustomPainter {
       );
     canvas.drawRRect(edge, fill);
 
-    final glowCenter =
-        pointer.value ?? Offset(size.width * .18, size.height * .03);
+    final glowCenter = Offset(size.width * .18, size.height * .03);
     final glowBounds = Rect.fromCircle(
       center: glowCenter,
       radius: size.shortestSide * .75,
@@ -276,25 +248,20 @@ class _GlassSurfacePainter extends CustomPainter {
   bool shouldRepaint(covariant _GlassSurfacePainter oldDelegate) =>
       oldDelegate.radius != radius ||
       oldDelegate.dark != dark ||
-      oldDelegate.opacity != opacity ||
-      oldDelegate.pointer != pointer;
+      oldDelegate.opacity != opacity;
 }
 
 class _GlassRimPainter extends CustomPainter {
-  const _GlassRimPainter(this.radius, this.dark, this.pointer)
-    : super(repaint: pointer);
+  const _GlassRimPainter(this.radius, this.dark);
   final double radius;
   final bool dark;
-  final ValueListenable<Offset?> pointer;
 
   @override
   void paint(Canvas canvas, Size size) {
     if (size.width < 3 || size.height < 3) return;
     final bounds = (Offset.zero & size).deflate(.65);
     final edge = RRect.fromRectAndRadius(bounds, Radius.circular(radius));
-    final highlight = pointer.value == null
-        ? Colors.white.withValues(alpha: dark ? .46 : .78)
-        : Colors.white.withValues(alpha: dark ? .68 : .95);
+    final highlight = Colors.white.withValues(alpha: dark ? .46 : .78);
     canvas.drawRRect(
       edge,
       Paint()
@@ -334,7 +301,5 @@ class _GlassRimPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _GlassRimPainter oldDelegate) =>
-      oldDelegate.radius != radius ||
-      oldDelegate.dark != dark ||
-      oldDelegate.pointer != pointer;
+      oldDelegate.radius != radius || oldDelegate.dark != dark;
 }

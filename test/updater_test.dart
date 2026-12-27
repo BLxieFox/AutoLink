@@ -33,7 +33,7 @@ void main() {
   test(
     'release uses numeric versions and constructs the official download URL',
     () {
-      final update = ReleaseUpdate.newerFromJson(release(), installed)!;
+      final update = ReleaseCheck.fromJson(release(), installed).update!;
       expect(update.version.toString(), '1.10.0');
       expect(update.uri.host, 'github.com');
       expect(
@@ -41,13 +41,30 @@ void main() {
         '/BLxieFox/AutoLink/releases/download/v1.10.0/AutoLink-Setup-1.10.0-Windows-x64.exe',
       );
       expect(
-        ReleaseUpdate.newerFromJson(release(), const ReleaseVersion(1, 10, 0)),
-        isNull,
+        ReleaseCheck.fromJson(release(), installed).message,
+        '可更新到 v1.10.0。',
       );
-      expect(
-        ReleaseUpdate.newerFromJson(release(), const ReleaseVersion(2, 0, 0)),
-        isNull,
+    },
+  );
+
+  test('same version reports the exact GitHub release', () {
+    final check = ReleaseCheck.fromJson(
+      release(),
+      const ReleaseVersion(1, 10, 0),
+    );
+    expect(check.update, isNull);
+    expect(check.message, '与 GitHub 正式版 v1.10.0 一致。');
+  });
+
+  test(
+    'a local build ahead of GitHub is not reported as the latest release',
+    () {
+      final check = ReleaseCheck.fromJson(
+        release(tag: 'v1.12.0', assets: []),
+        const ReleaseVersion(1, 13, 0),
       );
+      expect(check.update, isNull);
+      expect(check.message, '本机 v1.13.0 高于 GitHub 正式版 v1.12.0。');
     },
   );
 
@@ -63,7 +80,7 @@ void main() {
       release(assets: [asset(name: 'AutoLink-Setup.exe')]),
     ]) {
       expect(
-        () => ReleaseUpdate.newerFromJson(invalid, installed),
+        () => ReleaseCheck.fromJson(invalid, installed),
         throwsFormatException,
       );
     }
@@ -90,7 +107,7 @@ void main() {
   test(
     'stages only verified data and detects a post-download alteration',
     () async {
-      final update = ReleaseUpdate.newerFromJson(release(), installed)!;
+      final update = ReleaseCheck.fromJson(release(), installed).update!;
       final root = await Directory.systemTemp.createTemp(
         'autolink-updater-test-',
       );
@@ -134,14 +151,14 @@ void main() {
       for (var i = 0; i < data.length; i++) {
         data[i] = i % 251;
       }
-      final update = ReleaseUpdate.newerFromJson(
+      final update = ReleaseCheck.fromJson(
         release(
           assets: [
             asset(size: data.length, digest: 'sha256:${sha256.convert(data)}'),
           ],
         ),
         installed,
-      )!;
+      ).update!;
       final temp = await Directory.systemTemp.createTemp(
         'autolink-parts-test-',
       );

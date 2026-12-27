@@ -19,9 +19,25 @@
 
 namespace {
 constexpr UINT kTrayMessage = WM_APP + 32;
+constexpr UINT_PTR kReleaseHeapTimer = 0x414C;
 constexpr wchar_t kRunKey[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 constexpr wchar_t kRunName[] = L"AutoLink";
 using Value = flutter::EncodableValue;
+
+std::string SteamInstallPath() {
+  wchar_t path[32768]{};
+  DWORD bytes = sizeof(path);
+  if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\Valve\\Steam", L"SteamPath",
+                   RRF_RT_REG_SZ, nullptr, path, &bytes) == ERROR_SUCCESS && path[0]) {
+    return Utf8FromUtf16(path);
+  }
+  bytes = sizeof(path);
+  if (RegGetValueW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Valve\\Steam", L"InstallPath",
+                   RRF_RT_REG_SZ | RRF_SUBKEY_WOW6432KEY, nullptr, path, &bytes) == ERROR_SUCCESS) {
+    return Utf8FromUtf16(path);
+  }
+  return {};
+}
 
 void ReadDownloadCounters(flutter::MethodResult<Value>& result) {
   MIB_IF_TABLE2* table = nullptr;
@@ -254,6 +270,8 @@ DesktopBridge::DesktopBridge(HWND window, flutter::BinaryMessenger* messenger)
       ReadDownloadCounters(*result);
     } else if (method == "runningExecutables") {
       ListRunningExecutables(*result);
+    } else if (method == "steamInstallPath") {
+      result->Success(Value(SteamInstallPath()));
     } else if (method == "appInfo") {
       result->Success(Value(flutter::EncodableMap{
         {Value("version"), Value(std::to_string(FLUTTER_VERSION_MAJOR) + "." +
@@ -403,6 +421,18 @@ std::optional<LRESULT> DesktopBridge::HandleMessage(UINT message, WPARAM wparam,
     const bool visible = message == WM_SHOWWINDOW
         ? wparam != 0 : (wparam != SIZE_MINIMIZED && IsWindowVisible(window_) != FALSE);
     channel_->InvokeMethod("visibility", std::make_unique<Value>(visible));
+    KillTimer(window_, kReleaseHeapTimer);
+    if (!visible) SetTimer(window_, kReleaseHeapTimer, 1000, nullptr);
+  }
+  if (message == WM_TIMER && wparam == kReleaseHeapTimer) {
+    KillTimer(window_, kReleaseHeapTimer);
+    if (!IsWindowVisible(window_) || IsIconic(window_)) {
+      // Return unused native heap blocks after Flutter has dropped the page.
+      HEAP_OPTIMIZE_RESOURCES_INFORMATION info{
+          HEAP_OPTIMIZE_RESOURCES_CURRENT_VERSION, 0};
+      HeapSetInformation(nullptr, HeapOptimizeResources, &info, sizeof(info));
+    }
+    return 0;
   }
   if (message == taskbar_created_ && taskbar_created_) {
     AddTray();

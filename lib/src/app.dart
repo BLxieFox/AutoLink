@@ -86,6 +86,12 @@ class _AutoLinkAppState extends State<AutoLinkApp> {
     );
     return ThemeData(
       useMaterial3: true,
+      // Dropdown routes add their own explicit scrollbar.
+      scrollbarTheme: const ScrollbarThemeData(
+        thickness: WidgetStatePropertyAll(0),
+        thumbColor: WidgetStatePropertyAll(Colors.transparent),
+        interactive: false,
+      ),
       colorScheme: palette,
       fontFamily: 'Segoe UI',
       fontFamilyFallback: const ['Microsoft YaHei UI', 'Microsoft YaHei'],
@@ -168,6 +174,8 @@ class _AutoLinkAppState extends State<AutoLinkApp> {
   Widget build(BuildContext context) => MaterialApp(
     title: 'AutoLink',
     debugShowCheckedModeBanner: false,
+    scrollBehavior: const MaterialScrollBehavior().copyWith(scrollbars: false),
+    themeAnimationDuration: Duration.zero,
     theme: _theme(look, Brightness.light),
     darkTheme: _theme(look, Brightness.dark),
     themeMode: switch (look.mode) {
@@ -243,8 +251,13 @@ class _WorkspaceState extends State<Workspace> {
 
   void _visibilityChanged() {
     _syncWifi();
-    if (!desktop.visible.value) PaintingBinding.instance.imageCache.clear();
     setState(() {});
+    if (!desktop.visible.value) {
+      PaintingBinding.instance.imageCache.clear();
+      // Windows can suspend normal frames before the dashboard is removed.
+      // Finish unmounting its cached layers even if the window is hidden.
+      WidgetsBinding.instance.scheduleForcedFrame();
+    }
   }
 
   Object? _previous;
@@ -475,7 +488,7 @@ class _WorkspaceState extends State<Workspace> {
   Duration get motion =>
       c.profile.appearance.animations &&
           !MediaQuery.disableAnimationsOf(context)
-      ? const Duration(milliseconds: 190)
+      ? const Duration(milliseconds: 135)
       : Duration.zero;
 
   @override
@@ -483,85 +496,68 @@ class _WorkspaceState extends State<Workspace> {
     if (!desktop.visible.value && ModalRoute.isCurrentOf(context) == true) {
       return const SizedBox.shrink();
     }
-    final compact = c.profile.appearance.compact;
-    final gap = compact ? 10.0 : 14.0;
-    return Scaffold(
-      body: Stack(
-        fit: StackFit.expand,
-        children: [
-          if (_hasGlassScene)
-            GlassScene(
-              appearance: c.profile.appearance,
-              shade: _shadeDraft ?? c.profile.appearance.wallpaperShade,
-              duration: _shadeDraft == null ? motion : Duration.zero,
-            ),
-          Row(
-            children: [
-              sidebar(),
-              Expanded(
-                child: Center(
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 1120),
-                    child: Padding(
-                      padding: EdgeInsets.symmetric(
-                        horizontal: MediaQuery.sizeOf(context).width < 850
-                            ? 14
-                            : 26,
-                      ),
-                      child: Column(
-                        children: [
-                          header(),
-                          Expanded(
-                            child: SingleChildScrollView(
-                              controller: _scroll,
-                              padding: const EdgeInsets.only(bottom: 22),
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.stretch,
-                                children: [
-                                  if (c.storageFailed) ...[
-                                    card(
-                                      area: SurfaceArea.storageNotice,
-                                      child: Text(
-                                        '配置读取失败，已停用保存和自动登录。原文件未覆盖。',
-                                        style: TextStyle(
-                                          color: context.colors.error,
-                                        ),
-                                      ),
-                                    ),
-                                    SizedBox(height: gap),
-                                  ],
-                                  AnimatedSwitcher(
-                                    duration: motion,
-                                    layoutBuilder: (current, previous) =>
-                                        current ?? const SizedBox.shrink(),
-                                    child: Column(
-                                      key: ValueKey(page),
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.stretch,
-                                      children: switch (page) {
-                                        1 => accounts(gap),
-                                        2 => settings(gap),
-                                        3 => appearance(gap),
-                                        4 => diagnostics(gap),
-                                        5 => outageStatistics(gap),
-                                        _ => overview(gap),
-                                      },
-                                    ),
-                                  ),
-                                ],
+    final size = MediaQuery.sizeOf(context);
+    final compact = c.profile.appearance.compact || size.height < 730;
+    final gap = compact ? 9.0 : 12.0;
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        if (_hasGlassScene)
+          GlassScene(
+            appearance: c.profile.appearance,
+            shade: _shadeDraft ?? c.profile.appearance.wallpaperShade,
+            duration: _shadeDraft == null ? motion : Duration.zero,
+          ),
+        Scaffold(
+          backgroundColor: _hasGlassScene ? Colors.transparent : null,
+          bottomNavigationBar: dock(compact),
+          body: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 1120),
+              child: Padding(
+                padding: EdgeInsets.symmetric(
+                  horizontal: size.width < 850 ? 14 : 24,
+                ),
+                child: Column(
+                  children: [
+                    header(),
+                    Expanded(
+                      child: SingleChildScrollView(
+                        controller: _scroll,
+                        padding: const EdgeInsets.only(bottom: 6),
+                        child: Column(
+                          key: ValueKey(page),
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            if (c.storageFailed) ...[
+                              card(
+                                area: SurfaceArea.storageNotice,
+                                child: Text(
+                                  '配置读取失败，已停用保存和自动登录。原文件未覆盖。',
+                                  style: TextStyle(color: context.colors.error),
+                                ),
                               ),
-                            ),
-                          ),
-                        ],
+                              SizedBox(height: gap),
+                            ],
+                            ...switch (page) {
+                              1 => accounts(gap),
+                              2 => settings(gap),
+                              3 => appearance(gap),
+                              4 => diagnostics(gap),
+                              5 => outageStatistics(gap),
+                              _ => overview(gap),
+                            },
+                          ],
+                        ),
                       ),
                     ),
-                  ),
+                  ],
                 ),
               ),
-            ],
+            ),
           ),
-        ],
-      ),
+        ),
+      ],
     );
   }
 
@@ -614,6 +610,12 @@ class _WorkspaceState extends State<Workspace> {
           : const SurfaceStyle(blur: 0, opacity: 1),
       radius: corners,
       liquid: c.profile.appearance.liquidGlass,
+      // The built-in background already consists of soft gradients. Only
+      // sample the backdrop for photos and explicitly configured surfaces.
+      filterBackdrop:
+          c.profile.appearance.wallpaper.isNotEmpty ||
+          c.profile.appearance.surfaces.containsKey(area) ||
+          (_editedArea == area && _glassDraft != null),
       child: child,
     );
   }
@@ -626,8 +628,7 @@ class _WorkspaceState extends State<Workspace> {
     required SurfaceArea area,
   }) => _frost(
     area,
-    AnimatedContainer(
-      duration: _glassDraft == null ? motion : Duration.zero,
+    Container(
       padding:
           padding ?? EdgeInsets.all(c.profile.appearance.compact ? 12 : 18),
       decoration: BoxDecoration(
@@ -642,98 +643,124 @@ class _WorkspaceState extends State<Workspace> {
     corners: radius,
   );
 
-  Widget sidebar() {
-    final palette = context.colors;
-    final small = MediaQuery.sizeOf(context).height < 625;
-    return _frost(
-      SurfaceArea.sidebar,
-      Container(
-        width: 96,
-        color: _surfaceColor(palette.surface, SurfaceArea.sidebar),
-        child: Column(
-          children: [
-            SizedBox(height: small ? 12 : 24),
-            Icon(Icons.hub_rounded, color: palette.primary, size: 32),
-            const SizedBox(height: 4),
-            const Text(
-              'AutoLink',
-              style: TextStyle(
-                fontSize: 14,
-                fontWeight: FontWeight.w700,
-                letterSpacing: -.4,
+  Widget dock(bool compact) {
+    final colors = context.colors;
+    final narrow = MediaQuery.sizeOf(context).width < 740;
+    final height = narrow
+        ? 52.0
+        : compact
+        ? 40.0
+        : 46.0;
+    const corners = 26.0;
+    final border = BorderRadius.circular(corners);
+    return Padding(
+      padding: EdgeInsets.fromLTRB(12, 4, 12, compact ? 6 : 12),
+      child: Align(
+        heightFactor: 1,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 708),
+          child: RepaintBoundary(
+            key: const ValueKey('navigation-dock'),
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                borderRadius: border,
+                boxShadow: [
+                  BoxShadow(
+                    color: colors.shadow.withValues(alpha: .09),
+                    blurRadius: 14,
+                    offset: const Offset(0, 4),
+                  ),
+                ],
               ),
-            ),
-            SizedBox(height: small ? 10 : 24),
-            Expanded(
-              child: ListView(
-                primary: false,
-                children: [
-                  for (final i in _navigationOrder)
-                    Semantics(
-                      selected: page == i,
-                      button: true,
-                      child: Material(
-                        color: Colors.transparent,
-                        child: InkWell(
-                          onTap: () => go(i),
-                          child: Padding(
-                            padding: EdgeInsets.symmetric(
-                              vertical: small ? 4 : 9,
+              child: _frost(
+                SurfaceArea.sidebar,
+                Container(
+                  padding: const EdgeInsets.all(5),
+                  decoration: BoxDecoration(
+                    color: _surfaceColor(colors.surface, SurfaceArea.sidebar),
+                    borderRadius: border,
+                    border: Border.all(color: colors.outlineVariant),
+                  ),
+                  height: height + 12,
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      // Slide a single painted highlight, keeping the hit targets fixed.
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: FractionallySizedBox(
+                          widthFactor: 1 / _navigationOrder.length,
+                          heightFactor: 1,
+                          child: AnimatedSlide(
+                            duration: motion,
+                            curve: Curves.easeOutCubic,
+                            offset: Offset(
+                              _navigationOrder.indexOf(page).toDouble(),
+                              0,
                             ),
-                            child: Column(
-                              children: [
-                                AnimatedContainer(
-                                  duration: motion,
-                                  width: 58,
-                                  height: small ? 28 : 34,
-                                  decoration: BoxDecoration(
-                                    borderRadius: BorderRadius.circular(24),
-                                    color: page == i
-                                        ? palette.primaryContainer
-                                        : Colors.transparent,
-                                  ),
-                                  child: Icon(
-                                    icons[i],
-                                    size: 22,
-                                    color: page == i
-                                        ? palette.onPrimaryContainer
-                                        : palette.onSurfaceVariant,
-                                  ),
-                                ),
-                                const SizedBox(height: 4),
-                                Text(
-                                  names[i],
-                                  style: TextStyle(
-                                    fontSize: 12,
-                                    fontWeight: page == i
-                                        ? FontWeight.w700
-                                        : FontWeight.w500,
-                                    color: page == i
-                                        ? palette.primary
-                                        : palette.onSurfaceVariant,
-                                  ),
-                                ),
-                              ],
+                            child: DecoratedBox(
+                              decoration: BoxDecoration(
+                                color: colors.primaryContainer,
+                                borderRadius: border,
+                              ),
                             ),
                           ),
                         ),
                       ),
-                    ),
-                ],
-              ),
-            ),
-            if (!small && _appInfo != null)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 18),
-                child: Text(
-                  'v${_appInfo!.version}',
-                  style: TextStyle(
-                    fontSize: 11,
-                    color: palette.onSurfaceVariant,
+                      Material(
+                        type: MaterialType.transparency,
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            for (final i in _navigationOrder)
+                              Expanded(child: _dockItem(i, narrow)),
+                          ],
+                        ),
+                      ),
+                    ],
                   ),
                 ),
+                corners: corners,
               ),
-          ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _dockItem(int i, bool narrow) {
+    final selected = i == page;
+    final ink = selected
+        ? context.colors.onPrimaryContainer
+        : context.colors.onSurfaceVariant;
+    return Semantics(
+      selected: selected,
+      button: true,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(24),
+        onTap: () => go(i),
+        splashFactory: NoSplash.splashFactory,
+        child: Center(
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Flex(
+              direction: narrow ? Axis.vertical : Axis.horizontal,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(icons[i], size: 20, color: ink),
+                SizedBox(width: narrow ? 0 : 7, height: narrow ? 2 : 0),
+                Text(
+                  names[i],
+                  style: TextStyle(
+                    fontSize: narrow ? 11 : 13,
+                    fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                    color: ink,
+                  ),
+                ),
+              ],
+            ),
+          ),
         ),
       ),
     );
@@ -742,7 +769,7 @@ class _WorkspaceState extends State<Workspace> {
   Widget header() {
     final canCheck = c.ready && !c.busy && !c.saving && !_refreshing;
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 12),
+      padding: const EdgeInsets.symmetric(vertical: 6),
       child: _frost(
         SurfaceArea.header,
         Container(
@@ -756,6 +783,17 @@ class _WorkspaceState extends State<Workspace> {
           height: 50,
           child: Row(
             children: [
+              Tooltip(
+                message: _appInfo == null
+                    ? 'AutoLink'
+                    : 'AutoLink v${_appInfo!.version}',
+                child: Icon(
+                  Icons.hub_rounded,
+                  size: 25,
+                  color: context.colors.primary,
+                ),
+              ),
+              const SizedBox(width: 10),
               Expanded(
                 child: Text(
                   page == 0 ? '实时连接监测' : names[page],
@@ -1489,6 +1527,12 @@ class _WorkspaceState extends State<Workspace> {
         : '$up / ${targets.length} 个网站可达';
     return card(
       area: SurfaceArea.websites,
+      padding: EdgeInsets.fromLTRB(
+        18,
+        c.profile.appearance.compact ? 6 : 10,
+        18,
+        8,
+      ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -1518,15 +1562,32 @@ class _WorkspaceState extends State<Workspace> {
             Divider(height: 1, color: colors.outlineVariant),
             _websiteRow(target, results[target]),
           ],
-          const SizedBox(height: 4),
-          Text(
-            [
-              '上次检测 ${time(c.websiteCheckedAt)}',
-              '最近 $websiteHistoryLimit 轮',
-              if (c.lastRecoveryTime case final elapsed?)
-                '上次恢复 ${(elapsed.inMilliseconds / 1000).toStringAsFixed(2)} 秒',
-            ].join('  ·  '),
-            style: TextStyle(fontSize: 12, color: colors.onSurfaceVariant),
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  [
+                    '上次检测 ${time(c.websiteCheckedAt)}',
+                    '最近 $websiteHistoryLimit 轮',
+                    if (c.lastRecoveryTime case final elapsed?)
+                      '上次恢复 ${(elapsed.inMilliseconds / 1000).toStringAsFixed(2)} 秒',
+                  ].join('  ·  '),
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: colors.onSurfaceVariant,
+                  ),
+                ),
+              ),
+              TextButton.icon(
+                onPressed: () => go(5),
+                style: TextButton.styleFrom(
+                  visualDensity: VisualDensity.compact,
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
+                icon: const Icon(Icons.query_stats_rounded, size: 16),
+                label: Text('断网 ${c.outageCount} 次'),
+              ),
+            ],
           ),
         ],
       ),
@@ -1645,27 +1706,20 @@ class _WorkspaceState extends State<Workspace> {
       pair(wifiCard(), _portalTile()),
       SizedBox(height: gap),
       pair(
-        ListenableBuilder(listenable: c, builder: (_, _) => _trafficCard()),
+        RepaintBoundary(
+          child: ListenableBuilder(
+            listenable: c,
+            builder: (_, _) => _trafficCard(),
+          ),
+        ),
         dashboardMode(),
       ),
       SizedBox(height: gap),
-      ListenableBuilder(listenable: c, builder: (_, _) => websiteCard()),
-      const SizedBox(height: 6),
-      Wrap(
-        alignment: WrapAlignment.spaceBetween,
-        crossAxisAlignment: WrapCrossAlignment.center,
-        children: [
-          TextButton.icon(
-            onPressed: () => go(5),
-            icon: const Icon(Icons.query_stats_rounded, size: 17),
-            label: Text('断网 ${c.outageCount} 次'),
-          ),
-          TextButton.icon(
-            onPressed: () => go(4),
-            icon: const Icon(Icons.receipt_long_outlined, size: 17),
-            label: const Text('查看日志'),
-          ),
-        ],
+      RepaintBoundary(
+        child: ListenableBuilder(
+          listenable: c,
+          builder: (_, _) => websiteCard(),
+        ),
       ),
     ];
   }
@@ -2193,10 +2247,20 @@ class _WorkspaceState extends State<Workspace> {
                     editable &&
                         !_choosingFile &&
                         modes.games.length < maxGameRules
-                    ? scanGames
+                    ? () => scanGames()
                     : null,
                 icon: const Icon(Icons.manage_search_rounded),
                 label: const Text('扫描运行中进程'),
+              ),
+              OutlinedButton.icon(
+                onPressed:
+                    editable &&
+                        !_choosingFile &&
+                        modes.games.length < maxGameRules
+                    ? () => scanGames(steam: true)
+                    : null,
+                icon: const Icon(Icons.sports_esports_rounded),
+                label: const Text('从 Steam 选择'),
               ),
               OutlinedButton.icon(
                 onPressed:
@@ -2271,12 +2335,14 @@ class _WorkspaceState extends State<Workspace> {
     }
   }
 
-  Future<void> scanGames() async {
+  Future<void> scanGames({bool steam = false}) async {
     final existing = c.profile.modes.games.toSet();
     final picked = await showDialog<List<String>>(
       context: context,
       builder: (_) => RunningProcessPicker(
         scan: desktop.runningExecutables,
+        steamGames: desktop.steamGames,
+        startOnSteam: steam,
         existing: existing,
         limit: maxGameRules - existing.length,
       ),
@@ -2300,6 +2366,7 @@ class _WorkspaceState extends State<Workspace> {
     if (_checkingUpdate || _installingUpdate) return;
     setState(() {
       _checkingUpdate = true;
+      _availableUpdate = null;
       _updateStatus = '正在检查 GitHub 正式版本…';
     });
     try {
@@ -2308,10 +2375,8 @@ class _WorkspaceState extends State<Workspace> {
       if (!mounted) return;
       setState(() {
         _appInfo = info;
-        _availableUpdate = release;
-        _updateStatus = release == null
-            ? '已是最新正式版。'
-            : '可更新到 v${release.version}。';
+        _availableUpdate = release.update;
+        _updateStatus = release.message;
       });
     } catch (_) {
       if (mounted) {
@@ -2707,7 +2772,7 @@ class _WorkspaceState extends State<Workspace> {
       save(c.profile.copyWith(appearance: value), appearanceOnly: true);
 
   static const _surfaceNames = {
-    SurfaceArea.sidebar: '导航侧栏',
+    SurfaceArea.sidebar: '底部 Dock',
     SurfaceArea.header: '顶部栏',
     SurfaceArea.overview: '主连接状态卡',
     SurfaceArea.wifi: 'Wi-Fi 卡片',

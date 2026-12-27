@@ -36,18 +36,19 @@ class ReleaseVersion implements Comparable<ReleaseVersion> {
   String toString() => '$major.$minor.$patch';
 }
 
-class ReleaseUpdate {
-  const ReleaseUpdate._(this.version, this.size, this.hash);
-  final ReleaseVersion version;
-  final int size;
-  final String hash;
-  String get name => 'AutoLink-Setup-$version-Windows-x64.exe';
-  Uri get uri => Uri.https(
-    'github.com',
-    '/$updateProject/releases/download/v$version/$name',
-  );
+class ReleaseCheck {
+  const ReleaseCheck._(this.installed, this.latest, this.update);
 
-  static ReleaseUpdate? newerFromJson(
+  final ReleaseVersion installed, latest;
+  final ReleaseUpdate? update;
+
+  String get message => switch (latest.compareTo(installed)) {
+    > 0 => '可更新到 v$latest。',
+    0 => '与 GitHub 正式版 v$latest 一致。',
+    _ => '本机 v$installed 高于 GitHub 正式版 v$latest。',
+  };
+
+  factory ReleaseCheck.fromJson(
     Map<String, dynamic> json,
     ReleaseVersion installed,
   ) {
@@ -60,7 +61,31 @@ class ReleaseUpdate {
         json['prerelease'] != false) {
       throw const FormatException('Invalid stable release');
     }
-    if (version.compareTo(installed) <= 0) return null;
+    return ReleaseCheck._(
+      installed,
+      version,
+      version.compareTo(installed) > 0
+          ? ReleaseUpdate._fromAssets(json, version)
+          : null,
+    );
+  }
+}
+
+class ReleaseUpdate {
+  const ReleaseUpdate._(this.version, this.size, this.hash);
+  final ReleaseVersion version;
+  final int size;
+  final String hash;
+  String get name => 'AutoLink-Setup-$version-Windows-x64.exe';
+  Uri get uri => Uri.https(
+    'github.com',
+    '/$updateProject/releases/download/v$version/$name',
+  );
+
+  factory ReleaseUpdate._fromAssets(
+    Map<String, dynamic> json,
+    ReleaseVersion version,
+  ) {
     final assets = (json['assets'] as List?)
         ?.whereType<Map<String, dynamic>>()
         .where(
@@ -109,7 +134,7 @@ class ReleaseUpdateService {
     ..connectionTimeout = const Duration(seconds: 8)
     ..userAgent = 'AutoLink Windows updater';
 
-  Future<ReleaseUpdate?> check(ReleaseVersion installed) async {
+  Future<ReleaseCheck> check(ReleaseVersion installed) async {
     final client = _client();
     try {
       return await (() async {
@@ -147,7 +172,7 @@ class ReleaseUpdateService {
           }
           data.add(chunk);
         }
-        return ReleaseUpdate.newerFromJson(
+        return ReleaseCheck.fromJson(
           jsonDecode(utf8.decode(data.takeBytes())) as Map<String, dynamic>,
           installed,
         );
@@ -194,6 +219,7 @@ class ReleaseUpdateService {
       final request = await client.getUrl(uri);
       request.followRedirects = false;
       request.headers.set(HttpHeaders.acceptEncodingHeader, 'identity');
+      request.headers.set(HttpHeaders.cacheControlHeader, 'no-cache');
       if (range != null) request.headers.set(HttpHeaders.rangeHeader, range);
       final response = await request.close();
       if (response.statusCode == 200 || response.statusCode == 206) {

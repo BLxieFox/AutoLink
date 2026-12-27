@@ -1,6 +1,8 @@
 import 'dart:async';
+import 'dart:ui' show DartPerformanceMode, PlatformDispatcher;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import 'src/app.dart';
 import 'src/activity.dart';
@@ -28,10 +30,21 @@ void main(List<String> arguments) {
     outageStore: LocalOutageStore(dataDirectory),
   );
   PaintingBinding.instance.imageCache
-    ..maximumSize = 8
-    ..maximumSizeBytes = 12 * 1024 * 1024;
+    ..maximumSize = 2
+    ..maximumSizeBytes = 8 * 1024 * 1024;
   final hidden = arguments.contains('--hidden');
   desktop.listen(() => unawaited(controller.refreshStatus()), hidden: hidden);
+  void updateMemoryPolicy() {
+    final visible = desktop.visible.value;
+    PlatformDispatcher.instance.requestDartPerformanceMode(
+      visible ? DartPerformanceMode.balanced : DartPerformanceMode.memory,
+    );
+    unawaited(_limitGraphicsCache(visible));
+  }
+
+  desktop.visible.addListener(updateMemoryPolicy);
+  updateMemoryPolicy();
+
   void open() {
     if (!desktop.visible.value) return;
     desktop.visible.removeListener(open);
@@ -46,4 +59,18 @@ void main(List<String> arguments) {
     open();
   }
   unawaited(controller.initialize(hiddenLaunch: hidden));
+}
+
+// Drop reusable drawing resources in the tray, keeping the network service live.
+Future<void> _limitGraphicsCache(bool visible) async {
+  try {
+    await SystemChannels.skia.invokeMethod<bool>(
+      'Skia.setResourceCacheMaxBytes',
+      visible ? 12 * 1024 * 1024 : 0,
+    );
+  } on MissingPluginException {
+    // Software rendering may not expose a GPU cache.
+  } on PlatformException {
+    // Fall back to the engine's cache budget.
+  }
 }

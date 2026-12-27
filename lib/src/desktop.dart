@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter/foundation.dart' show ValueNotifier;
 
 import 'profile.dart';
+import 'steam.dart';
 import 'traffic.dart';
 import 'updater.dart';
 
@@ -53,6 +54,11 @@ class Desktop {
     final version = ReleaseVersion.parse(info?['version'] as String? ?? '');
     if (version == null) throw const FormatException('Invalid desktop version');
     return DesktopAppInfo(version, installed: info?['installed'] == true);
+  }
+
+  Future<List<SteamGame>> steamGames() async {
+    final path = await channel.invokeMethod<String>('steamInstallPath');
+    return installedSteamGames(path ?? '');
   }
 
   Future<List<String>> runningExecutables() async {
