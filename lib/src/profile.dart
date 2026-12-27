@@ -403,6 +403,7 @@ class Profile {
     this.websites = defaultWebsites,
     this.httpConsent = false,
     this.autoConnect = true,
+    this.pauseUntilMs = 0,
     this.fallback = true,
     this.interval = 15,
     this.attempts = 2,
@@ -414,7 +415,13 @@ class Profile {
   final String portal;
   final List<String> websites;
   final bool httpConsent, autoConnect, fallback;
-  final int interval, attempts, cooldown;
+  final int interval, attempts, cooldown, pauseUntilMs;
+  DateTime? pausedUntil(DateTime now) =>
+      autoConnect &&
+          pauseUntilMs > now.millisecondsSinceEpoch &&
+          pauseUntilMs <= 8640000000000000
+      ? DateTime.fromMillisecondsSinceEpoch(pauseUntilMs)
+      : null;
   final List<CampusAccount> accounts;
   final Appearance appearance;
   final ModeSettings modes;
@@ -423,6 +430,7 @@ class Profile {
     List<String>? websites,
     bool? httpConsent,
     bool? autoConnect,
+    int? pauseUntilMs,
     bool? fallback,
     int? interval,
     int? attempts,
@@ -435,6 +443,8 @@ class Profile {
     websites: websites == null ? this.websites : List.unmodifiable(websites),
     httpConsent: httpConsent ?? this.httpConsent,
     autoConnect: autoConnect ?? this.autoConnect,
+    // An explicit switch (including logout) always supersedes a timed pause.
+    pauseUntilMs: autoConnect != null ? 0 : pauseUntilMs ?? this.pauseUntilMs,
     fallback: fallback ?? this.fallback,
     interval: interval ?? this.interval,
     attempts: attempts ?? this.attempts,
@@ -449,6 +459,7 @@ class Profile {
     'websites': websites,
     'httpConsent': httpConsent,
     'autoConnect': autoConnect,
+    if (pauseUntilMs > 0) 'pauseUntilMs': pauseUntilMs,
     'fallback': fallback,
     'interval': interval,
     'attempts': attempts,
@@ -489,6 +500,9 @@ class Profile {
       websites: _loadWebsites(data),
       httpConsent: data['httpConsent'] as bool? ?? false,
       autoConnect: data['autoConnect'] as bool? ?? true,
+      pauseUntilMs: data['pauseUntilMs'] is int
+          ? data['pauseUntilMs'] as int
+          : 0,
       fallback: data['fallback'] as bool? ?? true,
       interval: (data['interval'] as int? ?? 15).clamp(5, 120),
       attempts: (data['attempts'] as int? ?? 2).clamp(1, 3),

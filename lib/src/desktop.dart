@@ -90,6 +90,16 @@ class Desktop {
     await channel.invokeMethod<void>('quit');
   }
 
+  Future<void> updateTray(String status) async {
+    try {
+      await channel.invokeMethod<void>('trayStatus', status);
+    } on MissingPluginException {
+      // No shell integration on other platforms.
+    } on PlatformException {
+      // Tray availability must not affect the monitor.
+    }
+  }
+
   Future<void> hide() => channel.invokeMethod<void>('hide');
   Future<bool> anyGameRunning(List<String> games) async =>
       await channel.invokeMethod<bool>('anyGameRunning', games) ?? false;

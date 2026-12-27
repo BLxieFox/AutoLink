@@ -331,6 +331,20 @@ DesktopBridge::DesktopBridge(HWND window, flutter::BinaryMessenger* messenger)
     const auto& method = call.method_name();
     if (method == "windowVisible") {
       result->Success(Value(IsWindowVisible(window_) != FALSE && !IsIconic(window_)));
+    } else if (method == "trayStatus") {
+      const auto* text = call.arguments() ? std::get_if<std::string>(call.arguments()) : nullptr;
+      if (text) {
+        const auto status = FromUtf8(*text);
+        if (!status.empty() && status.size() < ARRAYSIZE(icon_.szTip)) {
+          wcscpy_s(icon_.szTip, status.c_str());
+          if (has_tray_) {
+            auto tip = icon_;
+            tip.uFlags = NIF_TIP | NIF_SHOWTIP;
+            Shell_NotifyIconW(NIM_MODIFY, &tip);
+          }
+        }
+      }
+      result->Success();
     } else if (method == "downloadCounters") {
       ReadDownloadCounters(*result);
     } else if (method == "runningExecutables") {

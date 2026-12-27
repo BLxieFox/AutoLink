@@ -34,6 +34,9 @@ class FakeWebsite implements WebsiteProbe {
 }
 
 class FakeWifi extends Desktop {
+  @override
+  Future<void> updateTray(String status) async {}
+
   FakeWifi({this.onConnect}) {
     connection = target;
   }

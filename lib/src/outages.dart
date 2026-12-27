@@ -1,8 +1,28 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'profile.dart';
+import 'website.dart';
+
 class NetworkOutage {
-  const NetworkOutage(this.detectedAt, {this.recoveredAt});
+  const NetworkOutage(
+    this.detectedAt, {
+    this.recoveredAt,
+    this.mode,
+    this.automatic,
+    this.failures = const [],
+  });
+  final MonitorMode? mode;
+  final bool? automatic;
+  final List<WebsiteOutcome> failures;
+
+  NetworkOutage recover(DateTime end) => NetworkOutage(
+    detectedAt,
+    recoveredAt: end,
+    mode: mode,
+    automatic: automatic,
+    failures: failures,
+  );
   final DateTime detectedAt;
   final DateTime? recoveredAt;
 
@@ -12,7 +32,10 @@ class NetworkOutage {
     return elapsed == null || elapsed.isNegative ? null : elapsed;
   }
 
-  Map<String, String> toJson() => {
+  Map<String, Object> toJson() => {
+    'mode': ?mode?.name,
+    'automatic': ?automatic,
+    if (failures.isNotEmpty) 'failures': [for (final f in failures) f.name],
     'detectedAt': detectedAt.toUtc().toIso8601String(),
     if (recoveredAt case final end?)
       'recoveredAt': end.toUtc().toIso8601String(),
@@ -25,7 +48,20 @@ class NetworkOutage {
     final start = DateTime.parse(raw['detectedAt'] as String).toLocal();
     final endText = raw['recoveredAt'] as String?;
     final end = endText == null ? null : DateTime.parse(endText).toLocal();
-    return NetworkOutage(start, recoveredAt: end);
+    final reasons = raw['failures'];
+    return NetworkOutage(
+      start,
+      recoveredAt: end,
+      mode: MonitorMode.values.where((m) => m.name == raw['mode']).firstOrNull,
+      automatic: raw['automatic'] is bool ? raw['automatic'] as bool : null,
+      failures: reasons is! List
+          ? const []
+          : [
+              for (final reason in reasons.take(maxWebsites))
+                for (final outcome in WebsiteOutcome.values)
+                  if (!outcome.reachable && reason == outcome.name) outcome,
+            ],
+    );
   }
 }
 

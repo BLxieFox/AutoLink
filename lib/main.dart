@@ -66,7 +66,7 @@ Future<void> _limitGraphicsCache(bool visible) async {
   try {
     await SystemChannels.skia.invokeMethod<bool>(
       'Skia.setResourceCacheMaxBytes',
-      visible ? 12 * 1024 * 1024 : 0,
+      visible ? 8 * 1024 * 1024 : 0,
     );
   } on MissingPluginException {
     // Software rendering may not expose a GPU cache.

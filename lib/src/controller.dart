@@ -6,6 +6,7 @@ import 'activity.dart';
 import 'desktop.dart';
 import 'outages.dart';
 import 'profile.dart';
+import 'replay.dart';
 import 'srun.dart';
 import 'traffic.dart';
 import 'website.dart';
@@ -74,6 +75,8 @@ class LinkController extends ChangeNotifier {
   int _gameGeneration = 0;
   Map<Uri, WebsiteResult> websiteResults = const {};
   DateTime? websiteCheckedAt;
+  final _replay = ReplayBuffer();
+  List<ProbeRound> replay() => _replay.snapshot();
   // Oldest first. Only completed rounds for the active target set are retained.
   final _websiteHistory = <Uri, List<bool>>{};
   List<bool> historyFor(Uri target) =>
@@ -122,8 +125,45 @@ class LinkController extends ChangeNotifier {
       lastPortal?.state == PortalState.online ? lastPortal?.user : null;
   CampusAccount? get currentAccount =>
       profile.accounts.where((a) => a.user == currentIdentity).firstOrNull;
+  Object? _lastTray;
   void _emit() {
-    if (!_disposed) notifyListeners();
+    if (_disposed) return;
+    final system = desktop;
+    if (system != null && ready) {
+      final up = websiteResults.values.where((r) => r.reachable).length;
+      final total = websiteResults.length;
+      final pause = pausedUntil;
+      final enabled =
+          automaticEnabled && !storageFailed && profile.portal.isNotEmpty;
+      final key = (
+        up,
+        total,
+        websiteOutageConfirmed,
+        monitorMode,
+        enabled,
+        pause,
+      );
+      if (key != _lastTray) {
+        _lastTray = key;
+        final connection = total == 0
+            ? '等待检测'
+            : websiteOutageConfirmed
+            ? '公网连接中断'
+            : up == 0
+            ? '正在复核'
+            : '公网可达 · $up/$total';
+        final mode = monitorMode == MonitorMode.game ? '游戏模式' : '日常模式';
+        final recovery = enabled
+            ? '自动恢复开启'
+            : pause == null
+            ? '仅监测'
+            : '暂停至 ${pause.toString().substring(11, 19)}';
+        unawaited(
+          system.updateTray('AutoLink · $connection\n$mode · $recovery'),
+        );
+      }
+    }
+    notifyListeners();
   }
 
   void _log(
@@ -241,12 +281,23 @@ class LinkController extends ChangeNotifier {
     final latest = _outages.firstOrNull;
     final unfinished = latest != null && latest.recoveredAt == null;
     if (!wasOutage && websiteOutageConfirmed && !unfinished) {
-      _outages.insert(0, NetworkOutage(at));
+      _outages.insert(
+        0,
+        NetworkOutage(
+          at,
+          mode: monitorMode,
+          automatic:
+              automaticEnabled && profile.portal.isNotEmpty && !storageFailed,
+          failures: [
+            for (final result in websiteResults.values) result.outcome,
+          ],
+        ),
+      );
       _writeOutages();
     } else if (reachable && unfinished) {
       // The first good sample after reopening the app can close the same
       // incident; restarting during an outage never adds another count.
-      _outages[0] = NetworkOutage(latest.detectedAt, recoveredAt: at);
+      _outages[0] = latest.recover(at);
       lastRecoveryTime = _outages[0].duration;
       if (lastRecoveryTime case final elapsed?) {
         _log(
@@ -385,6 +436,7 @@ class LinkController extends ChangeNotifier {
         ++_websiteRevision;
         _websiteFlight = null;
         _websiteHistory.clear();
+        _replay.clear();
         websiteResults = const {};
         downloadRechecking = false;
         websiteCheckedAt = null;
@@ -654,7 +706,14 @@ class LinkController extends ChangeNotifier {
       if (history.length == websiteHistoryLimit) history.removeAt(0);
       history.add(websiteResults[target]!.reachable);
     }
-    final checkedAt = websiteCheckedAt = _now();
+    final checkedAt = _now();
+    final gap = checkedAt.difference(websiteCheckedAt ?? checkedAt);
+    websiteCheckedAt = checkedAt;
+    // Two isolated failures on opposite sides of a sleep are not consecutive.
+    if (!websiteOutageConfirmed &&
+        (gap.isNegative || gap > const Duration(seconds: 5))) {
+      _websiteFailures = 0;
+    }
     final reachable = anyWebsiteReachable;
     final wasOutage = websiteOutageConfirmed;
     internetReachable = reachable;
@@ -683,6 +742,19 @@ class LinkController extends ChangeNotifier {
         ++_websiteFailures;
       }
     }
+    _replay.add(
+      ProbeRound(
+        checkedAt,
+        List.unmodifiable(results),
+        useTraffic
+            ? traffic
+            : profile.modes.needsTraffic
+            ? downloadTraffic
+            : null,
+        daily ? MonitorMode.daily : MonitorMode.game,
+        websiteOutageConfirmed,
+      ),
+    );
     _updateOutages(wasOutage: wasOutage, reachable: reachable, at: checkedAt);
     if (websiteOutageConfirmed != wasOutage && profile.modes.island.alerts) {
       _syncIsland(
@@ -708,7 +780,7 @@ class LinkController extends ChangeNotifier {
         ActivityKind.warning,
       );
     }
-    if (reachable && profile.autoConnect && profile.portal.isNotEmpty) {
+    if (reachable && automaticEnabled && profile.portal.isNotEmpty) {
       unawaited(_rememberWifi());
     }
     _emit();
@@ -774,6 +846,33 @@ class LinkController extends ChangeNotifier {
     await _maybeRecover();
   }
 
+  DateTime? get pausedUntil => profile.pausedUntil(_now());
+  bool get automaticEnabled => profile.autoConnect && pausedUntil == null;
+
+  Future<bool> pauseRecovery(Duration duration) async {
+    if (busy ||
+        !profile.autoConnect ||
+        profile.portal.isEmpty ||
+        duration <= Duration.zero ||
+        duration > const Duration(hours: 24)) {
+      return false;
+    }
+    final until = _now().add(duration);
+    final ok = await save(
+      profile.copyWith(pauseUntilMs: until.millisecondsSinceEpoch),
+    );
+    if (ok) {
+      _lastWorkingWifi = null;
+      _log(
+        '已定时暂停自动恢复',
+        ActivityKind.info,
+        '暂停至 ${until.toString().substring(0, 19)}',
+      );
+      _emit();
+    }
+    return ok;
+  }
+
   bool get _canRecover =>
       !_disposed &&
       !storageFailed &&
@@ -781,7 +880,7 @@ class LinkController extends ChangeNotifier {
       (!busy || _routineStatus != null) &&
       !_editingAccount &&
       profile.portal.isNotEmpty &&
-      profile.autoConnect &&
+      automaticEnabled &&
       websiteOutageConfirmed;
 
   Future<void> _maybeRecover() async {
@@ -805,6 +904,7 @@ class LinkController extends ChangeNotifier {
           if (target == null) {
             final previous = _lastWorkingWifi;
             if (previous != null &&
+                !_now().isBefore(previous.$2) &&
                 _now().difference(previous.$2) < const Duration(seconds: 20)) {
               target = previous.$1;
               alreadyDisconnected = true;
@@ -834,9 +934,7 @@ class LinkController extends ChangeNotifier {
             reconnect: true,
             alreadyDisconnected: alreadyDisconnected,
             automaticAllowed: () =>
-                revision == _revision &&
-                profile.autoConnect &&
-                !_editingAccount,
+                revision == _revision && automaticEnabled && !_editingAccount,
           );
           if (_disposed || revision != _revision) return;
           if (!anyWebsiteReachable) await refreshWebsite(fresh: true);
@@ -934,18 +1032,18 @@ class LinkController extends ChangeNotifier {
         );
         return;
       }
-      if (internet && !manual && profile.autoConnect) {
+      if (internet && !manual && automaticEnabled) {
         _set(LinkState.unconfirmed, '公网可用，但门户未确认校园会话；不会自动重复登录');
         return;
       }
       if (observeOnly || monitoring || (_editingAccount && !manual)) {
         _set(
           LinkState.offline,
-          profile.autoConnect ? '门户报告本机未认证；网站可达性请见主页' : '门户未查到本机在线会话，自动恢复已暂停',
+          automaticEnabled ? '门户报告本机未认证；网站可达性请见主页' : '门户未查到本机在线会话，自动恢复已暂停',
         );
         return;
       }
-      if (storageFailed || (!profile.autoConnect && !manual)) {
+      if (storageFailed || (!automaticEnabled && !manual)) {
         _set(
           LinkState.offline,
           storageFailed ? '配置不可用；未发送登录凭据' : '门户未查到本机在线会话，自动认证已暂停',

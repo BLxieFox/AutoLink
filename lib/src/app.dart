@@ -8,7 +8,11 @@ import 'activity.dart';
 import 'connectivity_strip.dart';
 import 'controller.dart';
 import 'desktop.dart';
+import 'incident_dialog.dart';
 import 'island_style_dialog.dart';
+import 'landscape.dart';
+import 'replay_dialog.dart';
+import 'quick_actions.dart';
 import 'process_picker.dart';
 import 'updater.dart';
 import 'outages.dart';
@@ -67,7 +71,7 @@ class _AutoLinkAppState extends State<AutoLinkApp> {
     final color = Color(appearance.accent);
     final palette =
         ColorScheme.fromSeed(seedColor: color, brightness: brightness).copyWith(
-          surface: dark ? const Color(0xff202326) : Colors.white,
+          surface: dark ? const Color(0xff1c232b) : Colors.white,
           onSurface: dark ? const Color(0xffedf5f3) : const Color(0xff172229),
           onSurfaceVariant: dark
               ? const Color(0xffa7bcb9)
@@ -89,8 +93,8 @@ class _AutoLinkAppState extends State<AutoLinkApp> {
       fontFamily: 'Segoe UI',
       fontFamilyFallback: const ['Microsoft YaHei UI', 'Microsoft YaHei'],
       scaffoldBackgroundColor: dark
-          ? const Color(0xff151719)
-          : const Color(0xfff3f6f8),
+          ? const Color(0xff11171e)
+          : const Color(0xfff3f6f9),
       visualDensity: appearance.compact
           ? VisualDensity.compact
           : VisualDensity.standard,
@@ -168,6 +172,10 @@ class _WorkspaceState extends State<Workspace> {
   String? wifiUnavailable;
   bool wifiKnown = false, wifiLoading = false;
   int page = 0;
+  bool _privateOverview = false;
+  String _hostLabel(Uri uri) => _privateOverview
+      ? '站点 ${c.websiteTargets.indexOf(uri) + 1}'
+      : uri.authority;
   ActivityKind? logFilter;
   final _logSearch = TextEditingController();
   static const _logPageSize = 40;
@@ -223,6 +231,7 @@ class _WorkspaceState extends State<Workspace> {
       c.ready,
       c.storageFailed,
       c.saving,
+      c.automaticEnabled,
       page == 0
           ? (
               c.busy,
@@ -448,74 +457,84 @@ class _WorkspaceState extends State<Workspace> {
     }
     final size = MediaQuery.sizeOf(context);
     final compact = c.profile.appearance.compact || size.height < 730;
-    final gap = compact ? 9.0 : 12.0;
+    final gap = compact ? 9.0 : 14.0;
     final look = c.profile.appearance;
-    return Scaffold(
-      body: Row(
-        children: [
-          sidebar(),
-          Expanded(
-            child: Stack(
-              fit: StackFit.expand,
-              children: [
-                if (look.wallpaper.isNotEmpty) ...[
-                  _wallpaper(look),
-                  ColoredBox(
-                    color: context.colors.surface.withValues(
-                      alpha: _shadeDraft ?? look.wallpaperShade,
-                    ),
-                  ),
-                ],
-                Center(
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 1120),
-                    child: Padding(
-                      padding: EdgeInsets.symmetric(
-                        horizontal: size.width < 850 ? 14 : 24,
+    return CallbackShortcuts(
+      bindings: {
+        const SingleActivator(LogicalKeyboardKey.keyK, control: true):
+            _quickActions,
+      },
+      child: Focus(
+        autofocus: true,
+        child: Scaffold(
+          body: Row(
+            children: [
+              sidebar(),
+              Expanded(
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    if (look.wallpaper.isNotEmpty) ...[
+                      _wallpaper(look),
+                      ColoredBox(
+                        color: context.colors.surface.withValues(
+                          alpha: _shadeDraft ?? look.wallpaperShade,
+                        ),
                       ),
-                      child: Column(
-                        children: [
-                          header(),
-                          Expanded(
-                            child: SingleChildScrollView(
-                              controller: _scroll,
-                              padding: const EdgeInsets.only(bottom: 20),
-                              child: Column(
-                                key: ValueKey(page),
-                                crossAxisAlignment: CrossAxisAlignment.stretch,
-                                children: [
-                                  if (c.storageFailed) ...[
-                                    card(
-                                      child: Text(
-                                        '配置读取失败，已停用保存和自动登录。原文件未覆盖。',
-                                        style: TextStyle(
-                                          color: context.colors.error,
-                                        ),
-                                      ),
-                                    ),
-                                    SizedBox(height: gap),
-                                  ],
-                                  ...switch (page) {
-                                    1 => accounts(gap),
-                                    2 => settings(gap),
-                                    3 => appearance(gap),
-                                    4 => diagnostics(gap),
-                                    5 => outageStatistics(gap),
-                                    _ => overview(gap),
-                                  },
-                                ],
-                              ),
-                            ),
+                    ],
+                    Center(
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 1120),
+                        child: Padding(
+                          padding: EdgeInsets.symmetric(
+                            horizontal: size.width < 850 ? 14 : 24,
                           ),
-                        ],
+                          child: Column(
+                            children: [
+                              header(),
+                              Expanded(
+                                child: SingleChildScrollView(
+                                  controller: _scroll,
+                                  padding: const EdgeInsets.only(bottom: 20),
+                                  child: Column(
+                                    key: ValueKey(page),
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.stretch,
+                                    children: [
+                                      if (c.storageFailed) ...[
+                                        card(
+                                          child: Text(
+                                            '配置读取失败，已停用保存和自动登录。原文件未覆盖。',
+                                            style: TextStyle(
+                                              color: context.colors.error,
+                                            ),
+                                          ),
+                                        ),
+                                        SizedBox(height: gap),
+                                      ],
+                                      ...switch (page) {
+                                        1 => accounts(gap),
+                                        2 => settings(gap),
+                                        3 => appearance(gap),
+                                        4 => diagnostics(gap),
+                                        5 => outageStatistics(gap),
+                                        _ => overview(gap),
+                                      },
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
                       ),
                     ),
-                  ),
+                  ],
                 ),
-              ],
-            ),
+              ),
+            ],
           ),
-        ],
+        ),
       ),
     );
   }
@@ -567,7 +586,26 @@ class _WorkspaceState extends State<Workspace> {
           child: Column(
             children: [
               SizedBox(height: small ? 10 : 24),
-              Icon(Icons.hub_rounded, color: palette.primary, size: 32),
+              Container(
+                width: small ? 32 : 40,
+                height: small ? 32 : 40,
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                    colors: [
+                      palette.primary,
+                      Color.lerp(palette.primary, palette.tertiary, .7)!,
+                    ],
+                  ),
+                  borderRadius: BorderRadius.circular(13),
+                ),
+                child: Icon(
+                  Icons.all_inclusive_rounded,
+                  color: palette.onPrimary,
+                  size: small ? 25 : 32,
+                ),
+              ),
               const SizedBox(height: 4),
               const Text(
                 'AutoLink',
@@ -631,20 +669,18 @@ class _WorkspaceState extends State<Workspace> {
               children: [
                 AnimatedContainer(
                   duration: motion,
-                  width: 58,
-                  height: small ? 28 : 34,
+                  width: 56,
+                  height: small ? 28 : 35,
                   decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(24),
+                    borderRadius: BorderRadius.circular(13),
                     color: selected
-                        ? colors.primaryContainer
-                        : colors.primaryContainer.withValues(alpha: 0),
+                        ? colors.primary.withValues(alpha: .13)
+                        : colors.primary.withValues(alpha: 0),
                   ),
                   child: Icon(
                     icons[index],
                     size: 22,
-                    color: selected
-                        ? colors.onPrimaryContainer
-                        : colors.onSurfaceVariant,
+                    color: selected ? colors.primary : colors.onSurfaceVariant,
                   ),
                 ),
                 const SizedBox(height: 4),
@@ -690,6 +726,36 @@ class _WorkspaceState extends State<Workspace> {
                 ),
               ),
             ),
+            if (MediaQuery.sizeOf(context).width >= 840)
+              TextButton.icon(
+                onPressed: _quickActions,
+                style: TextButton.styleFrom(
+                  foregroundColor: context.colors.onSurfaceVariant,
+                ),
+                icon: const Icon(Icons.search_rounded, size: 20),
+                label: const Text(
+                  '快捷搜索   Ctrl+K',
+                  style: TextStyle(fontSize: 13),
+                ),
+              )
+            else
+              IconButton(
+                tooltip: '快捷搜索  Ctrl+K',
+                onPressed: _quickActions,
+                icon: const Icon(Icons.search_rounded, size: 21),
+              ),
+            if (page == 0)
+              IconButton(
+                tooltip: _privateOverview ? '显示总览敏感信息' : '隐藏总览敏感信息',
+                onPressed: () =>
+                    setState(() => _privateOverview = !_privateOverview),
+                icon: Icon(
+                  _privateOverview
+                      ? Icons.visibility_off_outlined
+                      : Icons.visibility_outlined,
+                  size: 20,
+                ),
+              ),
             if (page == 0)
               TextButton.icon(
                 onPressed: canCheck ? _refresh : null,
@@ -717,6 +783,111 @@ class _WorkspaceState extends State<Workspace> {
             ),
           ],
         ),
+      ),
+    );
+  }
+
+  final _islandKey = GlobalKey();
+  final _gamesKey = GlobalKey();
+  final _updatesKey = GlobalKey();
+  void _jumpTo(GlobalKey key) {
+    go(2);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final target = key.currentContext;
+      if (target != null) Scrollable.ensureVisible(target);
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
+  }
+
+  Future<void> _quickActions() async {
+    if (ModalRoute.isCurrentOf(context) != true) return;
+    final selected = await showDialog<QuickAction>(
+      context: context,
+      builder: (_) => QuickActions(
+        actions: [
+          QuickAction(
+            '连接回放',
+            Icons.timeline_rounded,
+            _replay,
+            '延迟 网络质量 速度 流量 P95',
+          ),
+          QuickAction(
+            '灵动岛与断网预警',
+            Icons.notifications_none_rounded,
+            () => _jumpTo(_islandKey),
+            '常驻 通知 模式',
+          ),
+          if (editable)
+            QuickAction(
+              '灵动岛外观',
+              Icons.color_lens_outlined,
+              _styleIsland,
+              '自定义 颜色 透明度 位置',
+            ),
+          QuickAction(
+            '游戏进程与悬浮窗',
+            Icons.sports_esports_outlined,
+            () => _jumpTo(_gamesKey),
+            'Steam 游戏模式',
+          ),
+          if (editable)
+            QuickAction(
+              '从 Steam 选择游戏',
+              Icons.videogame_asset_outlined,
+              () => scanGames(steam: true),
+              '添加进程',
+            ),
+          QuickAction(
+            '应用更新',
+            Icons.system_update_alt,
+            () => _jumpTo(_updatesKey),
+            '版本 升级 下载 检查更新',
+          ),
+          if (editable)
+            QuickAction('编辑检测网站列表', Icons.public, editWebsite, '站点 域名'),
+          if (editable)
+            QuickAction(
+              '编辑校园门户入口',
+              Icons.router_outlined,
+              editPortal,
+              '认证 地址 深澜',
+            ),
+          if (c.ready && !c.busy && !c.saving && !_refreshing)
+            QuickAction('立即检查', Icons.refresh, _refresh, '刷新网络'),
+          for (final i in _navigationOrder)
+            QuickAction(
+              names[i],
+              icons[i],
+              () => go(i),
+              const [
+                '首页',
+                '登录',
+                '自动恢复 Windows 自启',
+                '壁纸 主题 深色 浅色',
+                '故障',
+                '断网 恢复 复盘',
+              ][i],
+            ),
+        ],
+      ),
+    );
+    if (mounted) selected?.run();
+  }
+
+  void _replay([Uri? target]) {
+    final history = c.replay();
+    if (history.isEmpty) {
+      message('等待首次网站检测完成。');
+      return;
+    }
+    final targets = c.websiteTargets;
+    showDialog<void>(
+      context: context,
+      builder: (_) => ReplayDialog(
+        private: _privateOverview,
+        history: history,
+        targets: targets,
+        initialSite: target == null ? 0 : targets.indexOf(target),
       ),
     );
   }
@@ -795,7 +966,14 @@ class _WorkspaceState extends State<Workspace> {
               icon: const Icon(Icons.login, size: 17),
               label: const Text('尝试登录'),
             ),
-          TextButton.icon(
+          OutlinedButton.icon(
+            style: OutlinedButton.styleFrom(
+              padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 12),
+              side: BorderSide(
+                color: context.colors.primary.withValues(alpha: .2),
+              ),
+              backgroundColor: context.colors.surface.withValues(alpha: .65),
+            ),
             onPressed: available
                 ? () => confirmLogout(
                     session?.isIdentifiedSession == true ? session : null,
@@ -891,6 +1069,30 @@ class _WorkspaceState extends State<Workspace> {
     ActivityKind.success => '成功',
     ActivityKind.warning => '警告',
   };
+
+  Future<void> _inspect(NetworkOutage event) async {
+    final history = c.replay();
+    final targets = c.websiteTargets;
+    final available = history.any((r) => r.outage && r.at == event.detectedAt);
+    final jump = await showDialog<bool>(
+      context: context,
+      builder: (_) => IncidentDialog(
+        incident: event,
+        activity: c.activity,
+        canReplay: available,
+      ),
+    );
+    if (!mounted || jump != true) return;
+    await showDialog<void>(
+      context: context,
+      builder: (_) => ReplayDialog(
+        history: history,
+        targets: targets,
+        focusTime: event.detectedAt,
+        private: _privateOverview,
+      ),
+    );
+  }
 
   List<Widget> outageStatistics(double gap) {
     final now = DateTime.now();
@@ -999,6 +1201,7 @@ class _WorkspaceState extends State<Workspace> {
             for (final event in matching.take(outageRows)) ...[
               Divider(height: 1, color: context.colors.outlineVariant),
               ListTile(
+                onTap: () => _inspect(event),
                 contentPadding: EdgeInsets.zero,
                 leading: Icon(
                   event.recoveredAt == null
@@ -1009,15 +1212,21 @@ class _WorkspaceState extends State<Workspace> {
                       : context.colors.primary,
                 ),
                 title: Text('判定断网 · ${logDate(event.detectedAt)}'),
-                trailing: event.duration == null
-                    ? null
-                    : Text(
+                trailing: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (event.duration != null)
+                      Text(
                         '${(event.duration!.inMilliseconds / 1000).toStringAsFixed(2)} 秒',
                         style: TextStyle(
                           color: context.colors.primary,
                           fontWeight: FontWeight.w600,
                         ),
                       ),
+                    const SizedBox(width: 8),
+                    const Icon(Icons.chevron_right_rounded),
+                  ],
+                ),
                 subtitle: Text(
                   event.recoveredAt == null
                       ? '尚未检测到恢复'
@@ -1225,16 +1434,26 @@ class _WorkspaceState extends State<Workspace> {
     if (confirmed == true && mounted) c.clearActivity();
   }
 
+  Widget _tileIcon(IconData icon) => Container(
+    width: 38,
+    height: 38,
+    decoration: BoxDecoration(
+      borderRadius: BorderRadius.circular(12),
+      color: context.colors.primary.withValues(alpha: .09),
+    ),
+    child: Icon(icon, size: 21, color: context.colors.primary),
+  );
+
   Widget _connectionTile(
     IconData icon,
     String title,
     String text,
     Widget? action,
-  ) => card(
-    padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 13),
+  ) => Padding(
+    padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 11),
     child: Row(
       children: [
-        Icon(icon, size: 23, color: context.colors.primary),
+        _tileIcon(icon),
         const SizedBox(width: 14),
         Expanded(
           child: Column(
@@ -1275,6 +1494,8 @@ class _WorkspaceState extends State<Workspace> {
       '当前 Wi-Fi',
       current == null
           ? wifiUnavailable ?? (wifiKnown ? 'Windows 未连接 Wi-Fi' : '正在读取…')
+          : _privateOverview
+          ? '已隐藏 · 信号 ${current.signal}%'
           : '${current.name} · 信号 ${current.signal}%',
       current == null
           ? null
@@ -1293,7 +1514,11 @@ class _WorkspaceState extends State<Workspace> {
     return _connectionTile(
       Icons.router_outlined,
       '校园门户',
-      portalConfig?.uri.authority ?? '未配置',
+      portalConfig == null
+          ? '未配置'
+          : _privateOverview
+          ? '已配置'
+          : portalConfig.uri.authority,
       portalConfig == null
           ? IconButton(
               tooltip: '编辑入口',
@@ -1308,6 +1533,9 @@ class _WorkspaceState extends State<Workspace> {
     );
   }
 
+  Color get _uploadInk => context.colors.brightness == Brightness.dark
+      ? const Color(0xffb8aaff)
+      : const Color(0xff7056c7);
   Widget _trafficCard() {
     final traffic = c.downloadTraffic;
     final colors = context.colors;
@@ -1361,7 +1589,7 @@ class _WorkspaceState extends State<Workspace> {
                 '上传',
                 Icons.north_rounded,
                 traffic?.uploadBytesPerSecond,
-                colors.tertiary,
+                _uploadInk,
               ),
             ],
           ),
@@ -1373,13 +1601,20 @@ class _WorkspaceState extends State<Workspace> {
               style: TextStyle(fontSize: 12, color: colors.onSurfaceVariant),
             )
           else
-            CustomPaint(
-              size: const Size(double.infinity, 38),
-              painter: _TrafficChart(
-                c.trafficHistory,
-                colors.primary,
-                colors.tertiary,
-                colors.outlineVariant,
+            Tooltip(
+              message:
+                  '本次累计下载 ${formatDownload(c.downloadedThisSession)} · 点击查看连接回放',
+              child: InkWell(
+                onTap: _replay,
+                child: CustomPaint(
+                  size: const Size(double.infinity, 42),
+                  painter: _TrafficChart(
+                    c.trafficHistory,
+                    colors.primary,
+                    _uploadInk,
+                    colors.outlineVariant,
+                  ),
+                ),
               ),
             ),
         ],
@@ -1425,7 +1660,14 @@ class _WorkspaceState extends State<Workspace> {
                   ),
                 ),
               ),
-              Text(status, style: TextStyle(fontSize: 13, color: tint)),
+              Expanded(
+                flex: 2,
+                child: Text(
+                  status,
+                  textAlign: TextAlign.right,
+                  style: TextStyle(fontSize: 13, color: tint),
+                ),
+              ),
               IconButton(
                 tooltip: '编辑检测网站列表',
                 onPressed: editable ? editWebsite : null,
@@ -1455,7 +1697,16 @@ class _WorkspaceState extends State<Workspace> {
                 ),
               ),
               TextButton.icon(
-                onPressed: () => go(5),
+                onPressed: _replay,
+                icon: const Icon(Icons.timeline_rounded, size: 17),
+                label: const Text('连接回放'),
+              ),
+              TextButton.icon(
+                onPressed: () {
+                  outagePeriod = _OutagePeriod.all;
+                  outageRows = 25;
+                  go(5);
+                },
                 style: TextButton.styleFrom(
                   visualDensity: VisualDensity.compact,
                   tapTargetSize: MaterialTapTargetSize.shrinkWrap,
@@ -1491,9 +1742,9 @@ class _WorkspaceState extends State<Workspace> {
         const SizedBox(width: 8),
         Expanded(
           child: Tooltip(
-            message: target.authority,
+            message: _hostLabel(target),
             child: Text(
-              target.authority,
+              _hostLabel(target),
               overflow: TextOverflow.ellipsis,
               style: const TextStyle(fontWeight: FontWeight.w600),
             ),
@@ -1518,43 +1769,58 @@ class _WorkspaceState extends State<Workspace> {
       ],
     );
     final strip = ConnectivityStrip(rounds: c.historyFor(target));
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 10),
-      child: LayoutBuilder(
-        builder: (_, box) {
-          if (box.maxWidth < 630) {
+    return InkWell(
+      onTap: () => _replay(target),
+      borderRadius: BorderRadius.circular(10),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 10),
+        child: LayoutBuilder(
+          builder: (_, box) {
+            if (box.maxWidth < 630) {
+              return Row(
+                children: [
+                  Expanded(
+                    flex: 3,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [site, const SizedBox(height: 4), details],
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(flex: 2, child: strip),
+                ],
+              );
+            }
             return Row(
               children: [
+                Expanded(flex: 3, child: site),
+                const SizedBox(width: 12),
+                Expanded(flex: 4, child: strip),
+                const SizedBox(width: 18),
                 Expanded(
-                  flex: 3,
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [site, const SizedBox(height: 4), details],
+                  flex: 4,
+                  child: Align(
+                    alignment: Alignment.centerRight,
+                    child: details,
                   ),
                 ),
-                const SizedBox(width: 12),
-                Expanded(flex: 2, child: strip),
               ],
             );
-          }
-          return Row(
-            children: [
-              Expanded(flex: 3, child: site),
-              const SizedBox(width: 12),
-              Expanded(flex: 4, child: strip),
-              const SizedBox(width: 18),
-              Expanded(
-                flex: 4,
-                child: Align(alignment: Alignment.centerRight, child: details),
-              ),
-            ],
-          );
-        },
+          },
+        ),
       ),
     );
   }
 
   List<Widget> overview(double gap) {
+    // Keep the last frame while inspecting a snapshot or editing settings.
+    final live =
+        desktop.visible.value && ModalRoute.isCurrentOf(context) == true;
+    Widget monitor(Widget Function() render) => RepaintBoundary(
+      child: live
+          ? ListenableBuilder(listenable: c, builder: (_, _) => render())
+          : render(),
+    );
     Widget pair(Widget left, Widget right) => LayoutBuilder(
       builder: (_, box) => box.maxWidth < 730
           ? Column(
@@ -1579,24 +1845,33 @@ class _WorkspaceState extends State<Workspace> {
     return [
       hero(),
       SizedBox(height: gap),
-      pair(wifiCard(), _portalTile()),
-      SizedBox(height: gap),
-      pair(
-        RepaintBoundary(
-          child: ListenableBuilder(
-            listenable: c,
-            builder: (_, _) => _trafficCard(),
-          ),
+      card(
+        padding: EdgeInsets.zero,
+        child: LayoutBuilder(
+          builder: (_, box) => box.maxWidth < 715
+              ? Column(
+                  children: [
+                    wifiCard(),
+                    const Divider(height: 1, indent: 18, endIndent: 18),
+                    _portalTile(),
+                  ],
+                )
+              : Row(
+                  children: [
+                    Expanded(child: wifiCard()),
+                    const SizedBox(
+                      height: 36,
+                      child: VerticalDivider(width: 1),
+                    ),
+                    Expanded(child: _portalTile()),
+                  ],
+                ),
         ),
-        dashboardMode(),
       ),
       SizedBox(height: gap),
-      RepaintBoundary(
-        child: ListenableBuilder(
-          listenable: c,
-          builder: (_, _) => websiteCard(),
-        ),
-      ),
+      pair(monitor(_trafficCard), dashboardMode()),
+      SizedBox(height: gap),
+      monitor(websiteCard),
     ];
   }
 
@@ -1610,7 +1885,9 @@ class _WorkspaceState extends State<Workspace> {
           Icons.wifi_off_rounded,
           c.state == LinkState.connecting || c.state == LinkState.cooldown
               ? c.detail
-              : c.profile.autoConnect && !c.storageFailed
+              : c.automaticEnabled &&
+                    !c.storageFailed &&
+                    c.profile.portal.isNotEmpty
               ? '所有检测网站均不可达，自动恢复已开启。'
               : '所有检测网站均不可达，自动恢复已暂停。',
         );
@@ -1637,7 +1914,7 @@ class _WorkspaceState extends State<Workspace> {
       LinkState.external => ('公网已连接', Icons.public_rounded),
       LinkState.unavailable => ('校园门户不可达', Icons.cloud_off_outlined),
       LinkState.offline => (
-        c.profile.autoConnect ? '等待校园网认证' : '未查到校园网会话',
+        c.automaticEnabled ? '等待校园网认证' : '未查到校园网会话',
         Icons.wifi_off_rounded,
       ),
       LinkState.unconfirmed => (
@@ -1656,10 +1933,12 @@ class _WorkspaceState extends State<Workspace> {
     final alert = c.websiteOutageConfirmed;
     final ink = alert ? palette.error : palette.primary;
     final hasPortal = c.profile.portal.isNotEmpty;
+    final compact =
+        c.profile.appearance.compact || MediaQuery.sizeOf(context).height < 730;
     final information = Row(
       children: [
         CircleAvatar(
-          radius: 26,
+          radius: compact ? 21 : 25,
           backgroundColor: ink,
           foregroundColor: alert ? palette.onError : palette.onPrimary,
           child: Icon(icon, size: 27),
@@ -1672,12 +1951,12 @@ class _WorkspaceState extends State<Workspace> {
               Text(
                 title,
                 style: const TextStyle(
-                  fontSize: 23,
-                  fontWeight: FontWeight.w600,
+                  fontSize: 25,
+                  fontWeight: FontWeight.w700,
                 ),
               ),
               const SizedBox(height: 5),
-              if (c.currentIdentity case final identity?)
+              if (!alert && c.currentIdentity != null)
                 Wrap(
                   spacing: 8,
                   runSpacing: 4,
@@ -1685,13 +1964,13 @@ class _WorkspaceState extends State<Workspace> {
                   children: [
                     const Text('当前登录账号', style: TextStyle(fontSize: 12)),
                     SelectableText(
-                      identity,
+                      _privateOverview ? '••••••' : c.currentIdentity!,
                       style: const TextStyle(
                         fontSize: 14,
                         fontWeight: FontWeight.w600,
                       ),
                     ),
-                    if (c.currentAccount == null)
+                    if (!_privateOverview && c.currentAccount == null)
                       const Text(
                         '未保存在 AutoLink',
                         style: TextStyle(fontSize: 12),
@@ -1702,6 +1981,8 @@ class _WorkspaceState extends State<Workspace> {
                 Text(
                   !c.ready
                       ? '读取配置中…'
+                      : alert
+                      ? detail
                       : !hasPortal
                       ? '添加校园门户后可自动恢复连接'
                       : c.state == LinkState.unconfirmed &&
@@ -1719,31 +2000,43 @@ class _WorkspaceState extends State<Workspace> {
         ),
       ],
     );
-    return Container(
-      padding: EdgeInsets.all(c.profile.appearance.compact ? 16 : 22),
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(radius),
-        color: Color.alphaBlend(ink.withValues(alpha: .10), palette.surface),
-      ),
-      child: Material(
-        type: MaterialType.transparency,
-        child: LayoutBuilder(
-          builder: (_, box) => box.maxWidth < 710
-              ? Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    information,
-                    const SizedBox(height: 12),
-                    dashboardActions(),
-                  ],
-                )
-              : Row(
-                  children: [
-                    Expanded(child: information),
-                    const SizedBox(width: 12),
-                    dashboardActions(),
-                  ],
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(radius),
+      child: CustomPaint(
+        painter: CampusLandscape(
+          ink,
+          palette.brightness == Brightness.dark,
+          c.anyWebsiteReachable,
+        ),
+        child: Material(
+          type: MaterialType.transparency,
+          child: LayoutBuilder(
+            builder: (_, box) {
+              final illustrated = box.maxWidth >= 470;
+              return Align(
+                alignment: Alignment.centerLeft,
+                child: SizedBox(
+                  width: illustrated
+                      ? (box.maxWidth * .6).clamp(342, 600)
+                      : box.maxWidth,
+                  child: Padding(
+                    padding: EdgeInsets.symmetric(
+                      horizontal: compact ? 18 : 25,
+                      vertical: compact ? 14 : 21,
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        information,
+                        SizedBox(height: compact ? 9 : 15),
+                        dashboardActions(),
+                      ],
+                    ),
+                  ),
                 ),
+              );
+            },
+          ),
         ),
       ),
     );
@@ -2016,23 +2309,65 @@ class _WorkspaceState extends State<Workspace> {
         children: [
           Row(
             children: [
-              const Expanded(
+              Icon(
+                Icons.autorenew_rounded,
+                color: context.colors.primary,
+                size: 20,
+              ),
+              const SizedBox(width: 9),
+              Expanded(
                 child: Text(
-                  '自动恢复连接',
-                  style: TextStyle(fontWeight: FontWeight.w600),
+                  c.pausedUntil == null
+                      ? '自动恢复连接'
+                      : '暂停至 ${time(c.pausedUntil)}',
+                  style: const TextStyle(fontWeight: FontWeight.w600),
                 ),
               ),
+              if (configured && c.profile.autoConnect)
+                PopupMenuButton<int>(
+                  tooltip: '定时暂停自动恢复',
+                  enabled: editable && !c.busy,
+                  icon: Icon(
+                    Icons.timer_outlined,
+                    size: 20,
+                    color: context.colors.onSurfaceVariant,
+                  ),
+                  onSelected: (minutes) async {
+                    if (minutes == 0) {
+                      await save(c.profile.copyWith(autoConnect: false));
+                    } else if (!await c.pauseRecovery(
+                      Duration(minutes: minutes),
+                    )) {
+                      message('暂时无法暂停，请稍后重试。');
+                    }
+                  },
+                  itemBuilder: (_) => [
+                    for (final entry in const {
+                      15: '暂停 15 分钟',
+                      60: '暂停 1 小时',
+                      180: '暂停 3 小时',
+                    }.entries)
+                      PopupMenuItem<int>(
+                        value: entry.key,
+                        child: Text(entry.value),
+                      ),
+                    if (c.pausedUntil != null)
+                      const PopupMenuItem<int>(value: 0, child: Text('保持关闭')),
+                  ],
+                ),
               Switch(
-                value: configured && c.profile.autoConnect && !c.storageFailed,
+                value: configured && c.automaticEnabled && !c.storageFailed,
                 onChanged: editable && configured
                     ? (v) => save(c.profile.copyWith(autoConnect: v))
                     : null,
               ),
             ],
           ),
-          const SizedBox(height: 8),
+          const Divider(height: 12),
           Row(
             children: [
+              Icon(Icons.tune_rounded, color: context.colors.primary, size: 20),
+              const SizedBox(width: 9),
               Expanded(
                 child: Text(
                   c.gameTriggered ? '自动游戏模式' : '监测模式',
@@ -2068,6 +2403,23 @@ class _WorkspaceState extends State<Workspace> {
   Future<bool> saveModes(ModeSettings modes) =>
       save(c.profile.copyWith(modes: modes), appearanceOnly: true);
 
+  Future<void> _styleIsland() async {
+    if (!editable) return;
+    final next = await showDialog<IslandStyle>(
+      context: context,
+      builder: (_) => IslandStyleDialog(
+        options: c.profile.modes.island,
+        preview: desktop.previewIslandStyle,
+      ),
+    );
+    if (next != null && mounted && editable) {
+      final modes = c.profile.modes;
+      await saveModes(
+        modes.copyWith(island: modes.island.copyWith(style: next)),
+      );
+    }
+  }
+
   Widget islandSettings() {
     final options = c.profile.modes.island;
     final fields = options.fields;
@@ -2081,22 +2433,7 @@ class _WorkspaceState extends State<Workspace> {
             children: [
               Expanded(child: section('灵动岛')),
               TextButton.icon(
-                onPressed: !editable
-                    ? null
-                    : () async {
-                        final next = await showDialog<IslandStyle>(
-                          context: context,
-                          builder: (_) => IslandStyleDialog(
-                            options: options,
-                            preview: desktop.previewIslandStyle,
-                          ),
-                        );
-                        if (next != null && mounted && editable) {
-                          await change(
-                            c.profile.modes.island.copyWith(style: next),
-                          );
-                        }
-                      },
+                onPressed: editable ? _styleIsland : null,
                 icon: const Icon(Icons.tune_rounded, size: 18),
                 label: const Text('自定义外观'),
               ),
@@ -2582,9 +2919,9 @@ class _WorkspaceState extends State<Workspace> {
         ),
       ),
       SizedBox(height: gap),
-      modeSettings(),
+      KeyedSubtree(key: _gamesKey, child: modeSettings()),
       SizedBox(height: gap),
-      islandSettings(),
+      KeyedSubtree(key: _islandKey, child: islandSettings()),
       SizedBox(height: gap),
       card(
         child: Column(
@@ -2604,8 +2941,10 @@ class _WorkspaceState extends State<Workspace> {
             Divider(color: context.colors.outlineVariant),
             const SizedBox(height: 8),
             toggle(
-              '自动恢复连接',
-              config != null && p.autoConnect && !c.storageFailed,
+              c.pausedUntil == null
+                  ? '自动恢复连接'
+                  : '自动恢复已暂停至 ${time(c.pausedUntil)}',
+              config != null && c.automaticEnabled && !c.storageFailed,
               editable && config != null
                   ? (value) => save(c.profile.copyWith(autoConnect: value))
                   : null,
@@ -2657,7 +2996,7 @@ class _WorkspaceState extends State<Workspace> {
         ),
       ),
       SizedBox(height: gap),
-      appUpdateSettings(),
+      KeyedSubtree(key: _updatesKey, child: appUpdateSettings()),
     ];
   }
 
@@ -3440,6 +3779,7 @@ class _TrafficChart extends CustomPainter {
     }
     for (final download in [true, false]) {
       final path = Path();
+      double lastX = 0, lastY = 0;
       for (var i = 0; i < samples.length; i++) {
         final x =
             size.width *
@@ -3452,8 +3792,11 @@ class _TrafficChart extends CustomPainter {
         if (i == 0) {
           path.moveTo(x, y);
         } else {
-          path.lineTo(x, y);
+          final between = (lastX + x) / 2;
+          path.cubicTo(between, lastY, between, y, x, y);
         }
+        lastX = x;
+        lastY = y;
       }
       final color = download ? down : up;
       canvas.drawPath(
@@ -3471,7 +3814,18 @@ class _TrafficChart extends CustomPainter {
             (websiteHistoryLimit - 1),
         size.height,
       );
-      canvas.drawPath(path, Paint()..color = color.withValues(alpha: .07));
+      canvas.drawPath(
+        path,
+        Paint()
+          ..shader = LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [
+              color.withValues(alpha: .21),
+              color.withValues(alpha: .015),
+            ],
+          ).createShader(Offset.zero & size),
+      );
     }
   }
 
