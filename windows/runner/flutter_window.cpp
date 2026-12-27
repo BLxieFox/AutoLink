@@ -19,13 +19,14 @@ bool FlutterWindow::OnCreate() {
   // The size here must match the window dimensions to avoid unnecessary surface
   // creation / destruction in the startup path.
   flutter_controller_ = std::make_unique<flutter::FlutterViewController>(
-      frame.right - frame.left, frame.bottom - frame.top, project_);
+      hidden_ ? 1 : frame.right - frame.left,
+      hidden_ ? 1 : frame.bottom - frame.top, project_);
   // Ensure that basic setup of the controller was successful.
   if (!flutter_controller_->engine() || !flutter_controller_->view()) {
     return false;
   }
   RegisterPlugins(flutter_controller_->engine());
-  SetChildContent(flutter_controller_->view()->GetNativeWindow());
+  if (!hidden_) SetChildContent(flutter_controller_->view()->GetNativeWindow());
 
   desktop_ = std::make_unique<DesktopBridge>(GetHandle(), flutter_controller_->engine()->messenger());
   flutter_controller_->engine()->SetNextFrameCallback([this]() {
@@ -53,6 +54,10 @@ LRESULT
 FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
                               WPARAM const wparam,
                               LPARAM const lparam) noexcept {
+  if (message == WM_SHOWWINDOW && wparam && hidden_ && flutter_controller_) {
+    hidden_ = false;
+    SetChildContent(flutter_controller_->view()->GetNativeWindow());
+  }
   if (desktop_) {
     if (auto result = desktop_->HandleMessage(message, wparam, lparam)) return *result;
   }

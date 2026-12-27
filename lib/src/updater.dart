@@ -122,7 +122,21 @@ class ReleaseUpdateService {
           'application/vnd.github+json',
         );
         request.headers.set(HttpHeaders.cacheControlHeader, 'no-cache');
-        final response = await request.close();
+        var response = await request.close();
+        // Shared campus egress can exhaust GitHub's unauthenticated API quota.
+        // Use the same release schema from the latest stable release asset.
+        if (response.statusCode == 403 || response.statusCode == 429) {
+          await response.listen(null).cancel();
+          final (asset, _) = await _downloadResponse(
+            client,
+            Uri.https(
+              'github.com',
+              '/$updateProject/releases/latest/download/AutoLink-update.json',
+            ),
+            null,
+          );
+          response = asset;
+        }
         if (response.statusCode != 200) {
           throw HttpException('GitHub API HTTP ${response.statusCode}');
         }
@@ -149,27 +163,29 @@ class ReleaseUpdateService {
   }) async {
     final client = _client()..autoUncompress = false;
     try {
-      final response = await _downloadResponse(
-        client,
-        update.uri,
-      ).timeout(const Duration(seconds: 30));
-      if (response.contentLength != -1 &&
-          response.contentLength != update.size) {
-        throw const FormatException('Length differs from release metadata');
-      }
-      return await stageVerifiedInstaller(
-        update,
-        response.timeout(_idleTimeout),
-        onProgress: onProgress,
-      );
+      return await downloadInstaller(update, (uri, range) async {
+        final (response, source) = await _downloadResponse(
+          client,
+          uri,
+          range,
+        ).timeout(const Duration(seconds: 30));
+        return (
+          source: source,
+          status: response.statusCode,
+          range: response.headers.value(HttpHeaders.contentRangeHeader),
+          length: response.contentLength,
+          body: response.timeout(_idleTimeout),
+        );
+      }, onProgress: onProgress);
     } finally {
       client.close(force: true);
     }
   }
 
-  Future<HttpClientResponse> _downloadResponse(
+  Future<(HttpClientResponse, Uri)> _downloadResponse(
     HttpClient client,
     Uri uri,
+    String? range,
   ) async {
     for (var i = 0; i <= 4; i++) {
       if (!trustedUpdateDownload(uri)) {
@@ -178,17 +194,147 @@ class ReleaseUpdateService {
       final request = await client.getUrl(uri);
       request.followRedirects = false;
       request.headers.set(HttpHeaders.acceptEncodingHeader, 'identity');
+      if (range != null) request.headers.set(HttpHeaders.rangeHeader, range);
       final response = await request.close();
-      if (response.statusCode == 200) return response;
+      if (response.statusCode == 200 || response.statusCode == 206) {
+        return (response, uri);
+      }
       final target = response.headers.value(HttpHeaders.locationHeader);
+      await response.listen(null).cancel();
       if (!const {301, 302, 303, 307, 308}.contains(response.statusCode) ||
           target == null) {
         throw HttpException('Installer HTTP ${response.statusCode}');
       }
-      await response.listen(null).cancel();
       uri = uri.resolve(target);
     }
     throw const FormatException('Too many download redirects');
+  }
+}
+
+typedef InstallerResponse = ({
+  Uri source,
+  int status,
+  int length,
+  String? range,
+  Stream<List<int>> body,
+});
+
+// Probe with the first real part. A server ignoring Range already sent the
+// full installer, so use that body without making a duplicate request.
+Future<File> downloadInstaller(
+  ReleaseUpdate update,
+  Future<InstallerResponse> Function(Uri uri, String? range) fetch, {
+  Directory? tempRoot,
+  void Function(double)? onProgress,
+}) async {
+  Future<File> single(InstallerResponse response) async {
+    if (response.status != 200 ||
+        (response.length != -1 && response.length != update.size)) {
+      await response.body.listen(null).cancel();
+      throw const FormatException('Invalid installer response');
+    }
+    return stageVerifiedInstaller(
+      update,
+      response.body,
+      tempRoot: tempRoot,
+      onProgress: onProgress,
+    );
+  }
+
+  if (update.size < 2 * 1024 * 1024) {
+    return single(await fetch(update.uri, null));
+  }
+  const parts = 4;
+  int start(int i) => update.size * i ~/ parts;
+  String span(int i) => '${start(i)}-${start(i + 1) - 1}';
+  final InstallerResponse first;
+  try {
+    first = await fetch(update.uri, 'bytes=${span(0)}');
+  } catch (_) {
+    return await single(await fetch(update.uri, null));
+  }
+  if (first.status == 200) return single(first);
+  final dir = await (tempRoot ?? Directory.systemTemp).createTemp(
+    'AutoLink-parts-',
+  );
+  final files = List.generate(parts, (i) => File('${dir.path}/$i.part'));
+  final clock = Stopwatch()..start();
+  var bytes = 0, lastProgress = -100;
+  var failed = false;
+
+  Future<void> writePart(int i, Future<InstallerResponse> pending) async {
+    try {
+      final response = await pending;
+      final size = start(i + 1) - start(i);
+      if (failed ||
+          response.status != 206 ||
+          response.range != 'bytes ${span(i)}/${update.size}' ||
+          (response.length != -1 && response.length != size)) {
+        await response.body.listen(null).cancel();
+        throw const FormatException('Invalid installer range');
+      }
+      final writer = await files[i].open(mode: FileMode.write);
+      var count = 0;
+      try {
+        await for (final chunk in response.body) {
+          count += chunk.length;
+          if (failed ||
+              count > size ||
+              clock.elapsed > const Duration(minutes: 8)) {
+            throw const FormatException('Installer range exceeded bounds');
+          }
+          await writer.writeFrom(chunk);
+          bytes += chunk.length;
+          if (clock.elapsedMilliseconds - lastProgress >= 100) {
+            onProgress?.call(bytes / update.size);
+            lastProgress = clock.elapsedMilliseconds;
+          }
+        }
+        if (count != size) {
+          throw const FormatException('Incomplete installer range');
+        }
+      } finally {
+        await writer.close();
+      }
+    } catch (_) {
+      failed = true;
+      rethrow;
+    }
+  }
+
+  try {
+    try {
+      // Wait for every writer to close before deleting partial files.
+      await Future.wait([
+        writePart(0, Future.value(first)),
+        for (var i = 1; i < parts; i++)
+          writePart(
+            i,
+            Future.sync(() => fetch(first.source, 'bytes=${span(i)}')),
+          ),
+      ]);
+    } on FileSystemException {
+      rethrow;
+    } catch (_) {
+      onProgress?.call(0);
+      return await single(await fetch(update.uri, null));
+    }
+    Stream<List<int>> ordered() async* {
+      for (final file in files) {
+        yield* file.openRead();
+      }
+    }
+
+    // Hash the ordered stream, not the completion order. A bad digest is fatal.
+    final verified = await stageVerifiedInstaller(
+      update,
+      ordered(),
+      tempRoot: tempRoot,
+    );
+    onProgress?.call(1);
+    return verified;
+  } finally {
+    await dir.delete(recursive: true);
   }
 }
 

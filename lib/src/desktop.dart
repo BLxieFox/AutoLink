@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/services.dart';
+import 'package:flutter/foundation.dart' show ValueNotifier;
 
 import 'profile.dart';
 import 'traffic.dart';
@@ -119,10 +120,21 @@ class Desktop {
   Future<void> connectWifi(WifiConnection target) =>
       channel.invokeMethod<void>('wifiConnect', target._target);
 
-  void onCheck(void Function() check) =>
-      channel.setMethodCallHandler((call) async {
-        if (call.method == 'checkNow') check();
+  final visible = ValueNotifier(true);
+
+  void listen(void Function() check, {required bool hidden}) {
+    visible.value = !hidden;
+    channel.setMethodCallHandler((call) async {
+      if (call.method == 'checkNow') check();
+      if (call.method == 'visibility') visible.value = call.arguments == true;
+    });
+    if (hidden) {
+      // A second launch may have activated this instance before Dart was ready.
+      channel.invokeMethod<bool>('windowVisible').then((value) {
+        if (value == true) visible.value = true;
       });
+    }
+  }
 }
 
 class WindowsDownloadMonitor implements DownloadMonitor {

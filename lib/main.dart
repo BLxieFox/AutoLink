@@ -23,13 +23,27 @@ void main(List<String> arguments) {
     network,
     desktop: desktop,
     downloadMonitor: WindowsDownloadMonitor(),
-    websiteProbe: const HttpsWebsiteProbe(),
+    websiteProbe: HttpsWebsiteProbe(),
     journal: LocalActivityStore(dataDirectory),
     outageStore: LocalOutageStore(dataDirectory),
   );
-  desktop.onCheck(() => unawaited(controller.refreshStatus()));
-  runApp(AutoLinkApp(controller: controller, desktop: desktop));
-  unawaited(
-    controller.initialize(hiddenLaunch: arguments.contains('--hidden')),
-  );
+  PaintingBinding.instance.imageCache
+    ..maximumSize = 8
+    ..maximumSizeBytes = 12 * 1024 * 1024;
+  final hidden = arguments.contains('--hidden');
+  desktop.listen(() => unawaited(controller.refreshStatus()), hidden: hidden);
+  void open() {
+    if (!desktop.visible.value) return;
+    desktop.visible.removeListener(open);
+    runApp(AutoLinkApp(controller: controller, desktop: desktop));
+  }
+
+  if (hidden && !desktop.visible.value) {
+    // Keep the monitoring service live without constructing the desktop UI.
+    desktop.visible.addListener(open);
+    runApp(const SizedBox.shrink());
+  } else {
+    open();
+  }
+  unawaited(controller.initialize(hiddenLaunch: hidden));
 }

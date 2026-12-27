@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:io';
-import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -68,14 +67,14 @@ class _AutoLinkAppState extends State<AutoLinkApp> {
     final color = Color(appearance.accent);
     final palette =
         ColorScheme.fromSeed(seedColor: color, brightness: brightness).copyWith(
-          surface: dark ? const Color(0xff172426) : Colors.white,
-          onSurface: dark ? const Color(0xffedf5f3) : const Color(0xff13282c),
+          surface: dark ? const Color(0xff202326) : Colors.white,
+          onSurface: dark ? const Color(0xffedf5f3) : const Color(0xff172229),
           onSurfaceVariant: dark
               ? const Color(0xffa7bcb9)
-              : const Color(0xff4f686c),
+              : const Color(0xff62717a),
           outlineVariant: dark
               ? const Color(0xff344749)
-              : const Color(0xffdce8e8),
+              : const Color(0xffe3e8ec),
         );
     final r = BorderRadius.circular(appearance.radius * .58);
     final glass = appearance.liquidGlass;
@@ -91,8 +90,8 @@ class _AutoLinkAppState extends State<AutoLinkApp> {
       fontFamily: 'Segoe UI',
       fontFamilyFallback: const ['Microsoft YaHei UI', 'Microsoft YaHei'],
       scaffoldBackgroundColor: dark
-          ? const Color(0xff101a1c)
-          : const Color(0xfff2f7f7),
+          ? const Color(0xff151719)
+          : const Color(0xfff3f6f8),
       visualDensity: appearance.compact
           ? VisualDensity.compact
           : VisualDensity.standard,
@@ -223,8 +222,16 @@ class _WorkspaceState extends State<Workspace> {
   @override
   void initState() {
     super.initState();
+    c.addListener(_onData);
+    desktop.visible.addListener(_visibilityChanged);
     unawaited(_loadAppInfo());
     unawaited(_loadStartup());
+    _syncWifi();
+  }
+
+  void _syncWifi() {
+    wifiTimer?.cancel();
+    if (!desktop.visible.value || page != 0) return;
     unawaited(refreshWifi());
     if (c.poll) {
       wifiTimer = Timer.periodic(
@@ -234,8 +241,63 @@ class _WorkspaceState extends State<Workspace> {
     }
   }
 
+  void _visibilityChanged() {
+    _syncWifi();
+    if (!desktop.visible.value) PaintingBinding.instance.imageCache.clear();
+    setState(() {});
+  }
+
+  Object? _previous;
+  void _onData() {
+    if (!desktop.visible.value) return;
+    // Only the dashboard depends on every new probe. Keep other pages still
+    // while typing, changing preferences or reading historical data.
+    final current = (
+      page,
+      c.profile,
+      c.ready,
+      c.storageFailed,
+      c.saving,
+      page == 0
+          ? (
+              c.busy,
+              c.state,
+              c.detail,
+              c.lastPortal,
+              c.internetReachable,
+              c.websiteOutageConfirmed,
+              c.downloadRechecking,
+              c.gameTriggered,
+            )
+          : null,
+      page == 1 ? c.currentIdentity : null,
+      page == 4 ? c.latestActivity : null,
+      c.journalFailed,
+      c.outageCount,
+      c.lastRecoveryTime,
+      c.outageStorageFailed,
+    );
+    if (current == _previous) return;
+    _previous = current;
+    setState(() {});
+  }
+
+  @override
+  void didUpdateWidget(Workspace oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.controller != c || oldWidget.desktop != desktop) {
+      oldWidget.controller.removeListener(_onData);
+      oldWidget.desktop.visible.removeListener(_visibilityChanged);
+      c.addListener(_onData);
+      desktop.visible.addListener(_visibilityChanged);
+      _syncWifi();
+    }
+  }
+
   @override
   void dispose() {
+    c.removeListener(_onData);
+    desktop.visible.removeListener(_visibilityChanged);
     wifiTimer?.cancel();
     _scroll.dispose();
     _logSearch.dispose();
@@ -333,6 +395,7 @@ class _WorkspaceState extends State<Workspace> {
     if (next == page) return;
     if (_scroll.hasClients) _scroll.jumpTo(0);
     setState(() => page = next);
+    _syncWifi();
   }
 
   void message(String text) {
@@ -395,14 +458,7 @@ class _WorkspaceState extends State<Workspace> {
     Icons.receipt_long_outlined,
     Icons.query_stats_rounded,
   ];
-  static const subtitles = [
-    '一眼掌握校园网连接、自动重连与活动记录。',
-    '管理你的校园网凭据与备用连接顺序。',
-    '配置校园门户、后台监测与 Windows 自启动。',
-    '选择适合你的配色、布局和显示模式。',
-    '查看验证、认证、重连和退出记录。',
-    '按时间查询断网次数、判定时间和检测到恢复的时间。',
-  ];
+  static const _navigationOrder = [0, 1, 5, 4, 2, 3];
 
   DesktopAppInfo? _appInfo;
   ReleaseUpdate? _availableUpdate;
@@ -423,9 +479,13 @@ class _WorkspaceState extends State<Workspace> {
       : Duration.zero;
 
   @override
-  Widget build(BuildContext context) => ListenableBuilder(
-    listenable: c,
-    builder: (context, _) => Scaffold(
+  Widget build(BuildContext context) {
+    if (!desktop.visible.value && ModalRoute.isCurrentOf(context) == true) {
+      return const SizedBox.shrink();
+    }
+    final compact = c.profile.appearance.compact;
+    final gap = compact ? 10.0 : 14.0;
+    return Scaffold(
       body: Stack(
         fit: StackFit.expand,
         children: [
@@ -435,141 +495,75 @@ class _WorkspaceState extends State<Workspace> {
               shade: _shadeDraft ?? c.profile.appearance.wallpaperShade,
               duration: _shadeDraft == null ? motion : Duration.zero,
             ),
-          workspaceLayout(),
-        ],
-      ),
-    ),
-  );
-
-  Widget workspaceLayout() => LayoutBuilder(
-    builder: (context, size) {
-      final narrow = size.maxWidth < 930;
-      final gap = c.profile.appearance.compact ? 13.0 : 20.0;
-      return Row(
-        children: [
-          Padding(
-            padding: EdgeInsets.fromLTRB(narrow ? 7 : 12, 10, 0, 10),
-            child: sidebar(narrow),
-          ),
-          Expanded(
-            child: Column(
-              children: [
-                header(narrow),
-                Expanded(
-                  child: Scrollbar(
-                    controller: _scroll,
-                    child: SingleChildScrollView(
-                      controller: _scroll,
-                      padding: EdgeInsets.fromLTRB(
-                        narrow ? 16 : 35,
-                        gap + 5,
-                        narrow ? 16 : 35,
-                        28,
+          Row(
+            children: [
+              sidebar(),
+              Expanded(
+                child: Center(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 1120),
+                    child: Padding(
+                      padding: EdgeInsets.symmetric(
+                        horizontal: MediaQuery.sizeOf(context).width < 850
+                            ? 14
+                            : 26,
                       ),
-                      child: Center(
-                        child: ConstrainedBox(
-                          constraints: const BoxConstraints(maxWidth: 1200),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [
-                              Wrap(
-                                alignment: WrapAlignment.spaceBetween,
-                                crossAxisAlignment: WrapCrossAlignment.center,
-                                spacing: 12,
-                                runSpacing: 14,
+                      child: Column(
+                        children: [
+                          header(),
+                          Expanded(
+                            child: SingleChildScrollView(
+                              controller: _scroll,
+                              padding: const EdgeInsets.only(bottom: 22),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
                                 children: [
-                                  Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    children: [
-                                      Text(
-                                        names[page],
+                                  if (c.storageFailed) ...[
+                                    card(
+                                      area: SurfaceArea.storageNotice,
+                                      child: Text(
+                                        '配置读取失败，已停用保存和自动登录。原文件未覆盖。',
                                         style: TextStyle(
-                                          fontSize: narrow ? 28 : 32,
-                                          fontWeight: FontWeight.w700,
-                                          letterSpacing: -.6,
+                                          color: context.colors.error,
                                         ),
                                       ),
-                                      const SizedBox(height: 5),
-                                      Text(
-                                        subtitles[page],
-                                        style: TextStyle(
-                                          color:
-                                              context.colors.onSurfaceVariant,
-                                          fontSize: 13,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                  if (page == 0) dashboardActions(),
-                                  if (page == 1)
-                                    FilledButton.icon(
-                                      onPressed:
-                                          editable &&
-                                              c.profile.accounts.length < 12
-                                          ? () => editAccount()
-                                          : null,
-                                      icon: const Icon(Icons.add_rounded),
-                                      label: const Text('添加账号'),
                                     ),
+                                    SizedBox(height: gap),
+                                  ],
+                                  AnimatedSwitcher(
+                                    duration: motion,
+                                    layoutBuilder: (current, previous) =>
+                                        current ?? const SizedBox.shrink(),
+                                    child: Column(
+                                      key: ValueKey(page),
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.stretch,
+                                      children: switch (page) {
+                                        1 => accounts(gap),
+                                        2 => settings(gap),
+                                        3 => appearance(gap),
+                                        4 => diagnostics(gap),
+                                        5 => outageStatistics(gap),
+                                        _ => overview(gap),
+                                      },
+                                    ),
+                                  ),
                                 ],
                               ),
-                              SizedBox(height: gap),
-                              if (c.storageFailed) ...[
-                                card(
-                                  area: SurfaceArea.storageNotice,
-                                  child: Text(
-                                    '无法解密或读取现有配置。为避免覆盖数据，已停用保存和自动登录。',
-                                    style: TextStyle(
-                                      color: context.colors.error,
-                                    ),
-                                  ),
-                                ),
-                                SizedBox(height: gap),
-                              ],
-                              AnimatedSwitcher(
-                                duration: motion,
-                                layoutBuilder: (current, previous) =>
-                                    current ?? const SizedBox.shrink(),
-                                transitionBuilder: (child, curve) =>
-                                    FadeTransition(
-                                      opacity: curve,
-                                      child: SlideTransition(
-                                        position: Tween(
-                                          begin: const Offset(0, .008),
-                                          end: Offset.zero,
-                                        ).animate(curve),
-                                        child: child,
-                                      ),
-                                    ),
-                                child: Column(
-                                  key: ValueKey(page),
-                                  crossAxisAlignment:
-                                      CrossAxisAlignment.stretch,
-                                  children: switch (page) {
-                                    1 => accounts(gap),
-                                    2 => settings(gap),
-                                    3 => appearance(gap),
-                                    4 => diagnostics(gap),
-                                    5 => outageStatistics(gap),
-                                    _ => overview(gap),
-                                  },
-                                ),
-                              ),
-                            ],
+                            ),
                           ),
-                        ),
+                        ],
                       ),
                     ),
                   ),
                 ),
-              ],
-            ),
+              ),
+            ],
           ),
         ],
-      );
-    },
-  );
+      ),
+    );
+  }
 
   bool get _hasGlassScene =>
       c.profile.appearance.hasGlassScene || (_glassDraft?.opacity ?? 1) < 1;
@@ -609,9 +603,9 @@ class _WorkspaceState extends State<Workspace> {
   };
 
   Widget _frost(SurfaceArea area, Widget child, {double corners = 0}) {
-    // Always keep the same widget shape while tweaking sliders, so the
-    // pointer gesture survives crossing the fully opaque or zero-blur edge.
     return GlassFrame(
+      // The appearance sliders must retain their gestures at opacity 1.
+      keepStructure: area == SurfaceArea.surfaceSettings,
       style: _hasGlassScene
           ? SurfaceStyle(
               blur: _blurSurfaces.contains(area) ? _surfaceStyle(area).blur : 0,
@@ -635,147 +629,91 @@ class _WorkspaceState extends State<Workspace> {
     AnimatedContainer(
       duration: _glassDraft == null ? motion : Duration.zero,
       padding:
-          padding ?? EdgeInsets.all(c.profile.appearance.compact ? 15 : 22),
+          padding ?? EdgeInsets.all(c.profile.appearance.compact ? 12 : 18),
       decoration: BoxDecoration(
         color: _surfaceColor(context.colors.surface, area),
         borderRadius: BorderRadius.circular(radius),
-        border: Border.all(color: context.colors.outlineVariant),
+        border: Border.all(
+          color: context.colors.outlineVariant.withValues(alpha: .65),
+        ),
       ),
       child: Material(type: MaterialType.transparency, child: child),
     ),
     corners: radius,
   );
 
-  Widget brandMark() => Container(
-    width: 45,
-    height: 45,
-    decoration: BoxDecoration(
-      color: context.colors.primary,
-      borderRadius: BorderRadius.circular(13),
-    ),
-    child: Icon(Icons.wifi_rounded, color: context.colors.onPrimary, size: 26),
-  );
-
-  Widget sidebar(bool narrow) {
+  Widget sidebar() {
     final palette = context.colors;
+    final small = MediaQuery.sizeOf(context).height < 625;
     return _frost(
       SurfaceArea.sidebar,
       Container(
-        width: narrow ? 68 : 232,
-        decoration: BoxDecoration(
-          color: _surfaceColor(palette.surface, SurfaceArea.sidebar),
-          border: Border(right: BorderSide(color: palette.outlineVariant)),
-        ),
+        width: 96,
+        color: _surfaceColor(palette.surface, SurfaceArea.sidebar),
         child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Padding(
-              padding: EdgeInsets.fromLTRB(
-                narrow ? 9 : 20,
-                21,
-                narrow ? 9 : 17,
-                24,
-              ),
-              child: Row(
-                children: [
-                  brandMark(),
-                  if (!narrow) ...[
-                    const SizedBox(width: 11),
-                    const Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            'AutoLink',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontSize: 21,
-                              fontWeight: FontWeight.w800,
-                              letterSpacing: -.55,
-                            ),
-                          ),
-                          Text(
-                            '校园网连接助手',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(fontSize: 11),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ],
+            SizedBox(height: small ? 12 : 24),
+            Icon(Icons.hub_rounded, color: palette.primary, size: 32),
+            const SizedBox(height: 4),
+            const Text(
+              'AutoLink',
+              style: TextStyle(
+                fontSize: 14,
+                fontWeight: FontWeight.w700,
+                letterSpacing: -.4,
               ),
             ),
-            if (!narrow)
-              Padding(
-                padding: const EdgeInsets.only(left: 22, bottom: 8),
-                child: Text(
-                  '工作台',
-                  style: TextStyle(
-                    color: palette.onSurfaceVariant,
-                    fontSize: 11,
-                    fontWeight: FontWeight.bold,
-                    letterSpacing: 1,
-                  ),
-                ),
-              ),
+            SizedBox(height: small ? 10 : 24),
             Expanded(
               child: ListView(
-                padding: const EdgeInsets.symmetric(horizontal: 10),
+                primary: false,
                 children: [
-                  for (var i = 0; i < names.length; i++)
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 4),
-                      child: Tooltip(
-                        message: narrow ? names[i] : '',
-                        child: Semantics(
-                          button: true,
-                          selected: page == i,
-                          child: Material(
-                            color: page == i
-                                ? palette.primaryContainer.withValues(
-                                    alpha: .76,
-                                  )
-                                : Colors.transparent,
-                            borderRadius: BorderRadius.circular(14),
-                            child: InkWell(
-                              borderRadius: BorderRadius.circular(14),
-                              onTap: () => go(i),
-                              child: SizedBox(
-                                height: 45,
-                                child: Row(
-                                  mainAxisAlignment: narrow
-                                      ? MainAxisAlignment.center
-                                      : MainAxisAlignment.start,
-                                  children: [
-                                    if (!narrow) const SizedBox(width: 13),
-                                    Icon(
-                                      icons[i],
-                                      size: 20,
-                                      color: page == i
-                                          ? palette.onPrimaryContainer
-                                          : palette.onSurfaceVariant,
-                                    ),
-                                    if (!narrow) ...[
-                                      const SizedBox(width: 12),
-                                      Text(
-                                        names[i],
-                                        style: TextStyle(
-                                          fontSize: 13,
-                                          fontWeight: page == i
-                                              ? FontWeight.w700
-                                              : FontWeight.w500,
-                                          color: page == i
-                                              ? palette.onPrimaryContainer
-                                              : palette.onSurface,
-                                        ),
-                                      ),
-                                    ],
-                                  ],
+                  for (final i in _navigationOrder)
+                    Semantics(
+                      selected: page == i,
+                      button: true,
+                      child: Material(
+                        color: Colors.transparent,
+                        child: InkWell(
+                          onTap: () => go(i),
+                          child: Padding(
+                            padding: EdgeInsets.symmetric(
+                              vertical: small ? 4 : 9,
+                            ),
+                            child: Column(
+                              children: [
+                                AnimatedContainer(
+                                  duration: motion,
+                                  width: 58,
+                                  height: small ? 28 : 34,
+                                  decoration: BoxDecoration(
+                                    borderRadius: BorderRadius.circular(24),
+                                    color: page == i
+                                        ? palette.primaryContainer
+                                        : Colors.transparent,
+                                  ),
+                                  child: Icon(
+                                    icons[i],
+                                    size: 22,
+                                    color: page == i
+                                        ? palette.onPrimaryContainer
+                                        : palette.onSurfaceVariant,
+                                  ),
                                 ),
-                              ),
+                                const SizedBox(height: 4),
+                                Text(
+                                  names[i],
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: page == i
+                                        ? FontWeight.w700
+                                        : FontWeight.w500,
+                                    color: page == i
+                                        ? palette.primary
+                                        : palette.onSurfaceVariant,
+                                  ),
+                                ),
+                              ],
                             ),
                           ),
                         ),
@@ -784,32 +722,14 @@ class _WorkspaceState extends State<Workspace> {
                 ],
               ),
             ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(10, 7, 10, 14),
-              child: narrow
-                  ? IconButton(
-                      tooltip: '隐藏到托盘',
-                      onPressed: hide,
-                      icon: const Icon(Icons.unfold_less_rounded),
-                    )
-                  : OutlinedButton.icon(
-                      onPressed: hide,
-                      icon: const Icon(Icons.unfold_less_rounded, size: 18),
-                      label: const Text('隐藏到托盘'),
-                    ),
-            ),
-            if (!narrow)
+            if (!small && _appInfo != null)
               Padding(
-                padding: const EdgeInsets.fromLTRB(20, 0, 12, 19),
+                padding: const EdgeInsets.only(bottom: 18),
                 child: Text(
-                  _appInfo == null
-                      ? 'WINDOWS 桌面版'
-                      : 'WINDOWS 桌面版  /  v${_appInfo!.version}',
+                  'v${_appInfo!.version}',
                   style: TextStyle(
-                    fontSize: 10,
+                    fontSize: 11,
                     color: palette.onSurfaceVariant,
-                    fontWeight: FontWeight.w600,
-                    letterSpacing: .8,
                   ),
                 ),
               ),
@@ -819,46 +739,75 @@ class _WorkspaceState extends State<Workspace> {
     );
   }
 
-  Widget header(bool narrow) => _frost(
-    SurfaceArea.header,
-    Container(
-      height: 60,
-      padding: EdgeInsets.symmetric(horizontal: narrow ? 19 : 35),
-      decoration: BoxDecoration(
-        color: _surfaceColor(context.colors.surface, SurfaceArea.header),
-        border: Border(
-          bottom: BorderSide(color: context.colors.outlineVariant),
-        ),
-      ),
-      child: Row(
-        children: [
-          Icon(Icons.radar_rounded, size: 17, color: context.colors.primary),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Text(
-              '实时连接监测',
-              style: TextStyle(
-                fontSize: 12,
-                color: context.colors.onSurfaceVariant,
-                fontWeight: FontWeight.w600,
-                letterSpacing: .15,
+  Widget header() {
+    final canCheck = c.ready && !c.busy && !c.saving && !_refreshing;
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 12),
+      child: _frost(
+        SurfaceArea.header,
+        Container(
+          decoration: BoxDecoration(
+            color: _hasGlassScene
+                ? _surfaceColor(context.colors.surface, SurfaceArea.header)
+                : null,
+            borderRadius: BorderRadius.circular(radius),
+          ),
+          padding: EdgeInsets.symmetric(horizontal: _hasGlassScene ? 14 : 2),
+          height: 50,
+          child: Row(
+            children: [
+              Expanded(
+                child: Text(
+                  page == 0 ? '实时连接监测' : names[page],
+                  style: const TextStyle(
+                    fontSize: 22,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
               ),
-            ),
+              if (page == 0)
+                TextButton.icon(
+                  onPressed: canCheck ? _refresh : null,
+                  icon: _refreshing
+                      ? const SizedBox.square(
+                          dimension: 16,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.refresh_rounded, size: 20),
+                  label: const Text('立即检查'),
+                ),
+              if (page == 1 && c.profile.accounts.isNotEmpty)
+                FilledButton.tonalIcon(
+                  onPressed: editable && c.profile.accounts.length < 12
+                      ? () => editAccount()
+                      : null,
+                  icon: const Icon(Icons.add_rounded, size: 18),
+                  label: const Text('添加账号'),
+                ),
+              const SizedBox(width: 8),
+              IconButton(
+                tooltip: '隐藏到托盘',
+                onPressed: hide,
+                icon: const Icon(Icons.system_update_alt_rounded, size: 20),
+              ),
+            ],
           ),
-          if (!narrow && startup) ...[
-            pill('开机启动已登记', Icons.power_settings_new_rounded),
-            const SizedBox(width: 8),
-          ],
-          pill(
-            c.profile.autoConnect && !c.storageFailed ? '自动重连已开启' : '自动重连已暂停',
-            c.profile.autoConnect && !c.storageFailed
-                ? Icons.bolt_rounded
-                : Icons.pause_circle_outline,
-          ),
-        ],
+        ),
+        corners: radius,
       ),
-    ),
-  );
+    );
+  }
+
+  bool _refreshing = false;
+  Future<void> _refresh() async {
+    if (_refreshing) return;
+    setState(() => _refreshing = true);
+    try {
+      await (refreshWifi(), c.refreshStatus()).wait;
+    } finally {
+      if (mounted) setState(() => _refreshing = false);
+    }
+  }
 
   Widget pill(String label, IconData icon) => Container(
     padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
@@ -888,52 +837,51 @@ class _WorkspaceState extends State<Workspace> {
       : '${time.hour.toString().padLeft(2, '0')}:${time.minute.toString().padLeft(2, '0')}:${time.second.toString().padLeft(2, '0')}';
 
   Widget dashboardActions() {
-    final available = c.ready && !c.busy && !c.saving;
+    final available = editable && !c.busy;
     final session = c.lastPortal;
+    final portalConfig = PortalConfig.parse(c.profile.portal);
+    final needsConsent = portalConfig?.isHttp == true && !c.profile.httpConsent;
+    final enabled = c.profile.accounts.any((a) => a.enabled);
     final online = session?.state == PortalState.online;
-    final knownSession = session?.isIdentifiedSession == true ? session : null;
     return Wrap(
-      spacing: 8,
-      runSpacing: 8,
+      spacing: 6,
+      runSpacing: 4,
+      crossAxisAlignment: WrapCrossAlignment.center,
       children: [
-        OutlinedButton.icon(
-          onPressed: available ? () => confirmLogout(knownSession) : null,
-          icon: const Icon(Icons.logout, size: 17),
-          label: const Text('退出当前登录'),
-        ),
-        if (c.state == LinkState.unconfirmed ||
-            session?.state == PortalState.unavailable ||
-            (online && knownSession == null))
-          OutlinedButton.icon(
-            onPressed: portal,
-            icon: const Icon(Icons.open_in_new, size: 17),
-            label: const Text('浏览器打开门户'),
-          ),
-        if (!online &&
-            session?.state == PortalState.offline &&
-            c.profile.accounts.any((a) => a.enabled))
-          OutlinedButton.icon(
+        if (portalConfig == null)
+          FilledButton.icon(
+            onPressed: available ? editPortal : null,
+            icon: const Icon(Icons.add_rounded, size: 18),
+            label: const Text('配置门户'),
+          )
+        else ...[
+          if (!online && needsConsent)
+            FilledButton(onPressed: () => go(2), child: const Text('确认门户'))
+          else if (!online && !enabled)
+            FilledButton(
+              onPressed: available
+                  ? (c.profile.accounts.isEmpty
+                        ? () => editAccount()
+                        : () => go(1))
+                  : null,
+              child: Text(c.profile.accounts.isEmpty ? '添加账号' : '启用账号'),
+            )
+          else if (session?.state == PortalState.offline)
+            FilledButton.icon(
+              onPressed: available ? () => c.check(manual: true) : null,
+              icon: const Icon(Icons.login, size: 17),
+              label: const Text('尝试登录'),
+            ),
+          TextButton.icon(
             onPressed: available
-                ? () => unawaited(c.check(manual: true))
+                ? () => confirmLogout(
+                    session?.isIdentifiedSession == true ? session : null,
+                  )
                 : null,
-            icon: const Icon(Icons.login, size: 17),
-            label: const Text('尝试登录'),
+            icon: const Icon(Icons.logout, size: 17),
+            label: const Text('退出当前登录'),
           ),
-        FilledButton.icon(
-          onPressed: available
-              ? () {
-                  unawaited(refreshWifi());
-                  unawaited(c.refreshStatus());
-                }
-              : null,
-          icon: c.busy
-              ? const SizedBox.square(
-                  dimension: 16,
-                  child: CircularProgressIndicator(strokeWidth: 2),
-                )
-              : const Icon(Icons.refresh_rounded, size: 19),
-          label: Text(c.busy ? '正在处理…' : '立即检查'),
-        ),
+        ],
       ],
     );
   }
@@ -1055,7 +1003,7 @@ class _WorkspaceState extends State<Workspace> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            section('本时段异常 ${matching.length} 次', '按判定断网的时间计数。持续断网只记一次。'),
+            section('本时段异常 ${matching.length} 次'),
             if (durations.isNotEmpty) ...[
               const SizedBox(height: 12),
               Wrap(
@@ -1124,7 +1072,7 @@ class _WorkspaceState extends State<Workspace> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            section('异常明细', '显示本机时间；恢复时间为首次重新检测到网站可达的时间。'),
+            section('异常明细'),
             const SizedBox(height: 8),
             if (matching.isEmpty) Text(c.ready ? '此时段没有异常记录。' : '正在读取异常记录…'),
             for (final event in matching.take(outageRows)) ...[
@@ -1186,10 +1134,7 @@ class _WorkspaceState extends State<Workspace> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            section(
-              '本机日志',
-              '包含请求步骤、响应码和耗时。保留最近 $activityLimit 条，不记录账号、密码、客户端 IP 或认证查询参数。',
-            ),
+            section('本机日志', '最近 $activityLimit 条'),
             const SizedBox(height: 10),
             TextField(
               controller: _logSearch,
@@ -1361,38 +1306,166 @@ class _WorkspaceState extends State<Workspace> {
     if (confirmed == true && mounted) c.clearActivity();
   }
 
+  Widget _connectionTile(
+    SurfaceArea area,
+    IconData icon,
+    String title,
+    String text,
+    Widget? action,
+  ) => card(
+    area: area,
+    padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 13),
+    child: Row(
+      children: [
+        Icon(icon, size: 23, color: context.colors.primary),
+        const SizedBox(width: 14),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                title,
+                style: TextStyle(
+                  fontSize: 12,
+                  color: context.colors.onSurfaceVariant,
+                ),
+              ),
+              const SizedBox(height: 4),
+              Tooltip(
+                message: text,
+                child: Text(
+                  text,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+        ?action,
+      ],
+    ),
+  );
+
   Widget wifiCard() {
     final current = wifi;
-    final enabled =
-        current != null &&
-        current.profile.isNotEmpty &&
-        c.ready &&
-        !c.busy &&
-        !c.saving;
-    return card(
-      area: SurfaceArea.wifi,
-      child: Row(
-        children: [
-          Icon(
-            current != null ? Icons.wifi_rounded : Icons.wifi_off_rounded,
-            color: context.colors.primary,
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: section(
-              '当前 Wi-Fi',
-              current == null
-                  ? (wifiUnavailable ??
-                        (wifiKnown
-                            ? 'Windows 未连接 Wi-Fi'
-                            : '正在读取 Windows Wi-Fi'))
-                  : '${current.name} · 信号 ${current.signal}% · Windows 本机连接',
-            ),
-          ),
-          if (current != null)
-            OutlinedButton(
-              onPressed: enabled ? () => confirmWifiReconnect(current) : null,
+    return _connectionTile(
+      SurfaceArea.wifi,
+      current == null ? Icons.wifi_off_rounded : Icons.wifi_rounded,
+      '当前 Wi-Fi',
+      current == null
+          ? wifiUnavailable ?? (wifiKnown ? 'Windows 未连接 Wi-Fi' : '正在读取…')
+          : '${current.name} · 信号 ${current.signal}%',
+      current == null
+          ? null
+          : TextButton(
+              onPressed:
+                  current.profile.isNotEmpty && c.ready && !c.busy && !c.saving
+                  ? () => confirmWifiReconnect(current)
+                  : null,
               child: const Text('重连 Wi-Fi'),
+            ),
+    );
+  }
+
+  Widget _portalTile() {
+    final portalConfig = PortalConfig.parse(c.profile.portal);
+    return _connectionTile(
+      SurfaceArea.portalStatus,
+      Icons.router_outlined,
+      '校园门户',
+      portalConfig?.uri.authority ?? '未配置',
+      portalConfig == null
+          ? IconButton(
+              tooltip: '编辑入口',
+              onPressed: editable ? editPortal : null,
+              icon: const Icon(Icons.edit_outlined, size: 19),
+            )
+          : IconButton(
+              tooltip: '浏览器打开门户',
+              onPressed: portal,
+              icon: const Icon(Icons.open_in_new_rounded, size: 19),
+            ),
+    );
+  }
+
+  Widget _trafficCard() {
+    final traffic = c.downloadTraffic;
+    final colors = context.colors;
+    Widget reading(String label, IconData icon, double? value, Color color) =>
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Icon(icon, size: 17, color: color),
+                  const SizedBox(width: 5),
+                  Text(
+                    label,
+                    style: TextStyle(
+                      fontSize: 13,
+                      color: colors.onSurfaceVariant,
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 6),
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(
+                  value == null ? '—' : formatDownload(value, rate: true),
+                  style: TextStyle(
+                    fontSize: 22,
+                    fontWeight: FontWeight.w600,
+                    color: color,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ),
+            ],
+          ),
+        );
+    return card(
+      area: SurfaceArea.portalSchedule,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              reading(
+                '下载',
+                Icons.south_rounded,
+                traffic?.bytesPerSecond,
+                colors.primary,
+              ),
+              reading(
+                '上传',
+                Icons.north_rounded,
+                traffic?.uploadBytesPerSecond,
+                colors.tertiary,
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          if (c.monitorMode == MonitorMode.game && !c.profile.modes.overlay)
+            Text(
+              '游戏模式已暂停流量采样',
+              style: TextStyle(fontSize: 12, color: colors.onSurfaceVariant),
+            )
+          else
+            CustomPaint(
+              size: const Size(double.infinity, 38),
+              painter: _TrafficChart(
+                c.trafficHistory,
+                colors.primary,
+                colors.tertiary,
+                colors.outlineVariant,
+              ),
             ),
         ],
       ),
@@ -1423,44 +1496,24 @@ class _WorkspaceState extends State<Workspace> {
             children: [
               Icon(Icons.public_rounded, color: tint),
               const SizedBox(width: 12),
-              Expanded(child: section('网站连通性', status)),
+              Expanded(
+                child: Text(
+                  '网站连通性',
+                  style: const TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+              Text(status, style: TextStyle(fontSize: 13, color: tint)),
               IconButton(
-                tooltip: '立即检测网站',
-                onPressed: c.ready ? () => unawaited(c.refreshWebsite()) : null,
-                icon: const Icon(Icons.refresh_rounded),
+                tooltip: '编辑检测网站列表',
+                onPressed: editable ? editWebsite : null,
+                icon: const Icon(Icons.tune_rounded, size: 19),
               ),
             ],
           ),
-          if (c.downloadMonitor != null &&
-              (c.monitorMode == MonitorMode.daily ||
-                  c.profile.modes.overlay)) ...[
-            const SizedBox(height: 6),
-            Wrap(
-              spacing: 14,
-              runSpacing: 4,
-              children: [
-                Text(
-                  '实时下载 ${c.downloadTraffic == null ? '—' : formatDownload(c.downloadTraffic!.bytesPerSecond, rate: true)}',
-                  style: TextStyle(
-                    color: colors.primary,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-                Text(
-                  '实时上传 ${c.downloadTraffic == null ? '—' : formatDownload(c.downloadTraffic!.uploadBytesPerSecond, rate: true)}',
-                  style: TextStyle(
-                    color: colors.primary,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-                Text(
-                  '本次已采样接收 ${formatDownload(c.downloadedThisSession)}',
-                  style: TextStyle(color: colors.onSurfaceVariant),
-                ),
-              ],
-            ),
-          ],
-          const SizedBox(height: 12),
+          const SizedBox(height: 6),
           for (final target in targets) ...[
             Divider(height: 1, color: colors.outlineVariant),
             _websiteRow(target, results[target]),
@@ -1469,8 +1522,7 @@ class _WorkspaceState extends State<Workspace> {
           Text(
             [
               '上次检测 ${time(c.websiteCheckedAt)}',
-              '${websiteInterval.inSeconds} 秒一轮',
-              '最近 $websiteHistoryLimit 轮 · 右侧最新',
+              '最近 $websiteHistoryLimit 轮',
               if (c.lastRecoveryTime case final elapsed?)
                 '上次恢复 ${(elapsed.inMilliseconds / 1000).toStringAsFixed(2)} 秒',
             ].join('  ·  '),
@@ -1566,145 +1618,54 @@ class _WorkspaceState extends State<Workspace> {
   }
 
   List<Widget> overview(double gap) {
-    final recent = c.activity.take(4).toList();
-    final metrics = [
-      metric(
-        SurfaceArea.portalStatus,
-        Icons.router_outlined,
-        '校园门户',
-        switch (c.lastPortal?.state) {
-          PortalState.online => '认证在线',
-          PortalState.offline =>
-            c.state == LinkState.unconfirmed ? '会话未确认' : '无在线记录',
-          PortalState.unavailable =>
-            c.lastPortal?.retryAfter != null ? '查询限频' : '会话未确认',
-          null => '等待检查',
-        },
-        PortalConfig.parse(c.profile.portal)?.uri.authority ?? '—',
-      ),
-      metric(
-        SurfaceArea.portalSchedule,
-        Icons.schedule_rounded,
-        '门户检查周期',
-        '${c.profile.interval} 秒',
-        '上次检查 ${time(c.lastCheck)}',
-      ),
-    ];
-
-    return [
-      LayoutBuilder(
-        builder: (_, box) {
-          if (box.maxWidth < 790) {
-            return Column(
+    Widget pair(Widget left, Widget right) => LayoutBuilder(
+      builder: (_, box) => box.maxWidth < 730
+          ? Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                dashboardMode(),
+                left,
                 SizedBox(height: gap),
-                hero(),
-                SizedBox(height: gap),
-                websiteCard(),
-                SizedBox(height: gap),
-                wifiCard(),
+                right,
               ],
-            );
-          }
-          return Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              dashboardMode(),
-              SizedBox(height: gap),
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
+            )
+          : IntrinsicHeight(
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Expanded(flex: 5, child: hero()),
+                  Expanded(child: left),
                   SizedBox(width: gap),
-                  Expanded(flex: 6, child: websiteCard()),
+                  Expanded(child: right),
                 ],
               ),
-              SizedBox(height: gap),
-              Row(
-                children: [
-                  Expanded(flex: 5, child: wifiCard()),
-                  SizedBox(width: gap),
-                  for (var i = 0; i < metrics.length; i++) ...[
-                    if (i > 0) SizedBox(width: gap),
-                    Expanded(child: metrics[i]),
-                  ],
-                ],
-              ),
-            ],
-          );
-        },
-      ),
-      SizedBox(height: gap),
-      card(
-        area: SurfaceArea.summary,
-        padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 13),
-        child: Row(
-          children: [
-            Icon(Icons.query_stats_rounded, color: context.colors.primary),
-            const SizedBox(width: 12),
-            Expanded(child: section('网络异常记录', '累计 ${c.outageCount} 次已记录异常')),
-            TextButton(onPressed: () => go(5), child: const Text('查看统计')),
-          ],
-        ),
-      ),
-      SizedBox(height: gap),
-      card(
-        area: SurfaceArea.recentActivity,
-        padding: const EdgeInsets.fromLTRB(20, 17, 20, 12),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Row(
-              children: [
-                Expanded(child: section('最近活动', '连接监测与恢复操作')),
-                TextButton(onPressed: () => go(4), child: const Text('查看日志')),
-              ],
             ),
-            if (recent.isEmpty)
-              const Padding(
-                padding: EdgeInsets.symmetric(vertical: 10),
-                child: Text('暂无活动记录。'),
-              ),
-            for (final event in recent) ...[
-              Divider(height: 1, color: context.colors.outlineVariant),
-              Padding(
-                padding: const EdgeInsets.symmetric(vertical: 9),
-                child: Row(
-                  children: [
-                    Icon(
-                      switch (event.kind) {
-                        ActivityKind.success => Icons.check_circle_outline,
-                        ActivityKind.warning => Icons.info_outline_rounded,
-                        ActivityKind.info => Icons.circle_outlined,
-                      },
-                      size: 16,
-                      color: event.kind == ActivityKind.warning
-                          ? context.colors.error
-                          : context.colors.primary,
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Text(
-                        event.message,
-                        style: const TextStyle(fontSize: 13),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Text(
-                      time(event.time),
-                      style: TextStyle(
-                        fontSize: 12,
-                        color: context.colors.onSurfaceVariant,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ],
-        ),
+    );
+    return [
+      hero(),
+      SizedBox(height: gap),
+      pair(wifiCard(), _portalTile()),
+      SizedBox(height: gap),
+      pair(
+        ListenableBuilder(listenable: c, builder: (_, _) => _trafficCard()),
+        dashboardMode(),
+      ),
+      SizedBox(height: gap),
+      ListenableBuilder(listenable: c, builder: (_, _) => websiteCard()),
+      const SizedBox(height: 6),
+      Wrap(
+        alignment: WrapAlignment.spaceBetween,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          TextButton.icon(
+            onPressed: () => go(5),
+            icon: const Icon(Icons.query_stats_rounded, size: 17),
+            label: Text('断网 ${c.outageCount} 次'),
+          ),
+          TextButton.icon(
+            onPressed: () => go(4),
+            icon: const Icon(Icons.receipt_long_outlined, size: 17),
+            label: const Text('查看日志'),
+          ),
+        ],
       ),
     ];
   }
@@ -1731,6 +1692,7 @@ class _WorkspaceState extends State<Workspace> {
       );
     }
     if (c.anyWebsiteReachable) {
+      if (c.profile.portal.isEmpty) return ('公网已连接', Icons.public_rounded, '');
       if (c.state == LinkState.degraded || c.state == LinkState.online) {
         return ('校园网已连接', Icons.wifi_rounded, '校园网认证在线，网站可达');
       }
@@ -1760,226 +1722,127 @@ class _WorkspaceState extends State<Workspace> {
 
   Widget hero() {
     final (title, icon, detail) = _headline();
-    final accent = HSLColor.fromColor(
-      c.websiteOutageConfirmed
-          ? context.colors.error
-          : Color(c.profile.appearance.accent),
-    );
-    final end = accent.withSaturation(.57).withLightness(.25).toColor();
-    final start = accent.withSaturation(.40).withLightness(.13).toColor();
-    final mint = accent.withSaturation(.68).withLightness(.86).toColor();
-    return LayoutBuilder(
-      builder: (_, box) => _frost(
-        SurfaceArea.overview,
-        AnimatedContainer(
-          duration: _glassDraft == null ? motion : Duration.zero,
-          clipBehavior: Clip.antiAlias,
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(radius + 3),
-            gradient: LinearGradient(
-              colors: [
-                _surfaceColor(start, SurfaceArea.overview),
-                _surfaceColor(end, SurfaceArea.overview),
-              ],
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-            ),
-          ),
-          child: Stack(
+    final palette = context.colors;
+    final alert = c.websiteOutageConfirmed;
+    final ink = alert ? palette.error : palette.primary;
+    final hasPortal = c.profile.portal.isNotEmpty;
+    final information = Row(
+      children: [
+        CircleAvatar(
+          radius: 26,
+          backgroundColor: ink,
+          foregroundColor: alert ? palette.onError : palette.onPrimary,
+          child: Icon(icon, size: 27),
+        ),
+        const SizedBox(width: 16),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              if (box.maxWidth >= 545)
-                Positioned(
-                  right: 0,
-                  top: 0,
-                  bottom: 0,
-                  width: box.maxWidth * .43,
-                  child: IgnorePointer(
-                    child: CustomPaint(painter: _Signal(mint, icon)),
-                  ),
-                ),
-              Padding(
-                padding: EdgeInsets.all(box.maxWidth < 545 ? 20 : 27),
-                child: ConstrainedBox(
-                  constraints: BoxConstraints(
-                    maxWidth: box.maxWidth * (box.maxWidth < 545 ? 1 : .64),
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Container(
-                            width: 7,
-                            height: 7,
-                            decoration: BoxDecoration(
-                              color: mint,
-                              shape: BoxShape.circle,
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          Flexible(
-                            child: Text(
-                              '连接状态  /  NETWORK',
-                              style: TextStyle(
-                                color: mint,
-                                fontSize: 11,
-                                fontWeight: FontWeight.w700,
-                                letterSpacing: 1.15,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 13),
-                      AnimatedSwitcher(
-                        duration: motion,
-                        layoutBuilder: (current, previous) => Stack(
-                          alignment: Alignment.centerLeft,
-                          children: [...previous, ?current],
-                        ),
-                        child: Text(
-                          title,
-                          key: ValueKey(title),
-                          style: const TextStyle(
-                            fontSize: 32,
-                            color: Colors.white,
-                            fontWeight: FontWeight.w700,
-                            letterSpacing: -.4,
-                          ),
-                        ),
-                      ),
-                      const SizedBox(height: 7),
-                      Text(detail, style: TextStyle(fontSize: 13, color: mint)),
-                      const SizedBox(height: 17),
-                      if (c.currentIdentity case final identity?) ...[
-                        Text(
-                          '当前登录账号',
-                          style: TextStyle(
-                            color: mint,
-                            fontSize: 11,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                        const SizedBox(height: 3),
-                        SelectableText(
-                          identity,
-                          maxLines: 2,
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontSize: 18,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                        const SizedBox(height: 8),
-                      ],
-                      Wrap(
-                        spacing: 18,
-                        runSpacing: 10,
-                        children: [
-                          heroLabel(
-                            Icons.badge_outlined,
-                            c.currentIdentity != null
-                                ? (c.currentAccount == null
-                                      ? '未保存在 AutoLink'
-                                      : '已保存在 AutoLink')
-                                : (c.lastPortal?.state == PortalState.online
-                                      ? '门户未提供账号'
-                                      : '未确认在线账号'),
-                            mint,
-                          ),
-                          if (c.nextCheck != null)
-                            heroLabel(
-                              Icons.schedule,
-                              '下次检查 ${time(c.nextCheck)}',
-                              mint,
-                            ),
-                        ],
-                      ),
-                    ],
-                  ),
+              Text(
+                title,
+                style: const TextStyle(
+                  fontSize: 23,
+                  fontWeight: FontWeight.w600,
                 ),
               ),
+              const SizedBox(height: 5),
+              if (c.currentIdentity case final identity?)
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 4,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    const Text('当前登录账号', style: TextStyle(fontSize: 12)),
+                    SelectableText(
+                      identity,
+                      style: const TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    if (c.currentAccount == null)
+                      const Text(
+                        '未保存在 AutoLink',
+                        style: TextStyle(fontSize: 12),
+                      ),
+                  ],
+                )
+              else
+                Text(
+                  !c.ready
+                      ? '读取配置中…'
+                      : !hasPortal
+                      ? '添加校园门户后可自动恢复连接'
+                      : c.state == LinkState.unconfirmed &&
+                            c.anyWebsiteReachable &&
+                            c.lastPortal?.state == PortalState.offline
+                      ? '校园门户未确认登录'
+                      : detail,
+                  style: TextStyle(
+                    fontSize: 13,
+                    color: palette.onSurfaceVariant,
+                  ),
+                ),
             ],
           ),
         ),
-        corners: radius + 3,
+      ],
+    );
+    return _frost(
+      SurfaceArea.overview,
+      Container(
+        padding: EdgeInsets.all(c.profile.appearance.compact ? 16 : 22),
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(radius),
+          color: _surfaceColor(
+            Color.alphaBlend(ink.withValues(alpha: .10), palette.surface),
+            SurfaceArea.overview,
+          ),
+        ),
+        child: Material(
+          type: MaterialType.transparency,
+          child: LayoutBuilder(
+            builder: (_, box) => box.maxWidth < 710
+                ? Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      information,
+                      const SizedBox(height: 12),
+                      dashboardActions(),
+                    ],
+                  )
+                : Row(
+                    children: [
+                      Expanded(child: information),
+                      const SizedBox(width: 12),
+                      dashboardActions(),
+                    ],
+                  ),
+          ),
+        ),
       ),
+      corners: radius,
     );
   }
 
-  Widget heroLabel(IconData icon, String text, Color color) => Row(
-    mainAxisSize: MainAxisSize.min,
-    children: [
-      Icon(icon, size: 15, color: color),
-      const SizedBox(width: 5),
-      Flexible(
-        child: Text(
-          text,
-          overflow: TextOverflow.ellipsis,
-          style: const TextStyle(color: Colors.white, fontSize: 12),
-        ),
-      ),
-    ],
-  );
-
-  Widget metric(
-    SurfaceArea area,
-    IconData icon,
-    String label,
-    String value,
-    String caption,
-  ) => card(
-    area: area,
-    padding: const EdgeInsets.fromLTRB(16, 14, 16, 13),
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Row(
-          children: [
-            Icon(icon, size: 17, color: context.colors.primary),
-            const SizedBox(width: 7),
-            Expanded(
-              child: Text(
-                label,
-                style: TextStyle(
-                  color: context.colors.onSurfaceVariant,
-                  fontSize: 12,
-                ),
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 7),
-        Text(
-          value,
-          style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w700),
-        ),
-        const SizedBox(height: 4),
-        Text(
-          caption,
-          overflow: TextOverflow.ellipsis,
-          style: TextStyle(
-            color: context.colors.onSurfaceVariant,
-            fontSize: 11,
-          ),
-        ),
-      ],
-    ),
-  );
-
-  Widget section(String title, String subtitle) => Column(
+  Widget section(String title, [String? subtitle]) => Column(
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
       Text(
         title,
-        style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
+        style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
       ),
-      const SizedBox(height: 4),
-      Text(
-        subtitle,
-        style: TextStyle(fontSize: 12, color: context.colors.onSurfaceVariant),
-      ),
+      if (subtitle != null) ...[
+        const SizedBox(height: 4),
+        Text(
+          subtitle,
+          style: TextStyle(
+            fontSize: 12,
+            color: context.colors.onSurfaceVariant,
+          ),
+        ),
+      ],
     ],
   );
 
@@ -1991,7 +1854,7 @@ class _WorkspaceState extends State<Workspace> {
         children: [
           Row(
             children: [
-              Expanded(child: section('连接顺序', '通常从上往下尝试；上次可用账号会在本次运行中优先使用。')),
+              Expanded(child: section('连接顺序', '优先使用最近在线的账号')),
               pill(
                 '${c.profile.accounts.where((a) => a.enabled).length} 个已启用',
                 Icons.key_outlined,
@@ -2023,15 +1886,12 @@ class _WorkspaceState extends State<Workspace> {
                     style: TextStyle(fontWeight: FontWeight.w700, fontSize: 17),
                   ),
                   const SizedBox(height: 6),
-                  const Text(
-                    '添加常用账号，也可以为它配置备用账号。',
-                    textAlign: TextAlign.center,
-                  ),
+                  const Text('验证成功后保存在本机', textAlign: TextAlign.center),
                   const SizedBox(height: 15),
                   OutlinedButton.icon(
                     onPressed: editable ? () => editAccount() : null,
                     icon: const Icon(Icons.add, size: 18),
-                    label: const Text('添加第一个账号'),
+                    label: const Text('添加账号'),
                   ),
                 ],
               ),
@@ -2050,12 +1910,7 @@ class _WorkspaceState extends State<Workspace> {
         children: [
           Icon(Icons.lock_outline, color: context.colors.primary),
           const SizedBox(width: 12),
-          Expanded(
-            child: section(
-              '凭据保存在本机',
-              '账号和密码由当前 Windows 用户的 DPAPI 保护，不会写入活动记录。',
-            ),
-          ),
+          Expanded(child: section('凭据保存在本机', 'Windows 用户加密 · DPAPI')),
         ],
       ),
     ),
@@ -2151,6 +2006,18 @@ class _WorkspaceState extends State<Workspace> {
   }
 
   Future<void> editAccount([CampusAccount? account]) async {
+    if (account == null) {
+      final config = PortalConfig.parse(c.profile.portal);
+      if (config == null) {
+        await editPortal();
+        return;
+      }
+      if (config.isHttp && !c.profile.httpConsent) {
+        go(2);
+        message('请先确认是否信任此 HTTP 门户。');
+        return;
+      }
+    }
     c.setAccountEditing(true);
     try {
       final saved = await showDialog<bool>(
@@ -2217,48 +2084,61 @@ class _WorkspaceState extends State<Workspace> {
     }
   }
 
-  String get _modeLabel => c.monitorMode == MonitorMode.game ? '游戏模式' : '日常模式';
-
   Widget dashboardMode() {
     final modes = c.profile.modes;
-    final manualLabel = modes.manual == MonitorMode.daily ? '日常模式' : '游戏模式';
+    final configured = c.profile.portal.isNotEmpty;
     return card(
       area: SurfaceArea.dashboardMode,
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-      child: Wrap(
-        alignment: WrapAlignment.spaceBetween,
-        crossAxisAlignment: WrapCrossAlignment.center,
-        spacing: 14,
-        runSpacing: 8,
+      padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 18),
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          section(
-            '监测模式',
-            c.gameTriggered
-                ? '当前：游戏模式（自动） · 游戏退出后恢复$manualLabel'
-                : c.monitorMode == MonitorMode.game
-                ? '当前：$_modeLabel · 不等待下载流量复核'
-                : '当前：$_modeLabel · 启用下载误报保护',
+          Row(
+            children: [
+              const Expanded(
+                child: Text(
+                  '自动恢复连接',
+                  style: TextStyle(fontWeight: FontWeight.w600),
+                ),
+              ),
+              Switch(
+                value: configured && c.profile.autoConnect && !c.storageFailed,
+                onChanged: editable && configured
+                    ? (v) => save(c.profile.copyWith(autoConnect: v))
+                    : null,
+              ),
+            ],
           ),
-          SizedBox(
-            width: 242,
-            child: SegmentedButton<MonitorMode>(
-              segments: const [
-                ButtonSegment(
-                  value: MonitorMode.daily,
-                  icon: Icon(Icons.shield_outlined),
-                  label: Text('日常模式'),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  c.gameTriggered ? '自动游戏模式' : '监测模式',
+                  style: const TextStyle(fontWeight: FontWeight.w600),
                 ),
-                ButtonSegment(
-                  value: MonitorMode.game,
-                  icon: Icon(Icons.sports_esports_outlined),
-                  label: Text('游戏模式'),
-                ),
-              ],
-              selected: {modes.manual},
-              onSelectionChanged: editable
-                  ? (v) => saveModes(modes.copyWith(manual: v.single))
-                  : null,
-            ),
+              ),
+              SegmentedButton<MonitorMode>(
+                showSelectedIcon: false,
+                segments: const [
+                  ButtonSegment(
+                    value: MonitorMode.daily,
+                    icon: Icon(Icons.shield_outlined, size: 17),
+                    label: Text('日常模式'),
+                  ),
+                  ButtonSegment(
+                    value: MonitorMode.game,
+                    icon: Icon(Icons.sports_esports_outlined, size: 17),
+                    label: Text('游戏模式'),
+                  ),
+                ],
+                selected: {c.monitorMode},
+                onSelectionChanged: editable && !c.gameTriggered
+                    ? (v) => saveModes(modes.copyWith(manual: v.single))
+                    : null,
+              ),
+            ],
           ),
         ],
       ),
@@ -2275,22 +2155,14 @@ class _WorkspaceState extends State<Workspace> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          section('游戏进程与悬浮窗', '在主页手动切换监测模式，在这里配置自动切换规则。'),
+          section('游戏进程与悬浮窗'),
           const SizedBox(height: 8),
           toggle(
             '启动游戏时自动切换',
-            '每秒检查一次本机进程；最后一个匹配游戏退出后恢复主页选择的手动模式。',
             modes.autoGame,
             editable ? (v) => saveModes(modes.copyWith(autoGame: v)) : null,
           ),
-          Text(
-            '按 EXE 文件名匹配，不区分大小写；请添加游戏本体，而不是启动器。',
-            style: TextStyle(
-              color: context.colors.onSurfaceVariant,
-              fontSize: 12,
-            ),
-          ),
-          const SizedBox(height: 9),
+          const SizedBox(height: 6),
           Wrap(
             spacing: 8,
             runSpacing: 8,
@@ -2351,7 +2223,6 @@ class _WorkspaceState extends State<Workspace> {
           const Divider(),
           toggle(
             '流量悬浮窗',
-            '主屏右上角显示实时下载和上传；不抢焦点、不拦截点击。游戏模式下只显示，不用于断网判断。',
             modes.overlay,
             editable ? (v) => saveModes(modes.copyWith(overlay: v)) : null,
           ),
@@ -2483,14 +2354,20 @@ class _WorkspaceState extends State<Workspace> {
     setState(() {
       _installingUpdate = true;
       _updateProgress = 0;
-      _updateStatus = '正在下载并校验安装包…';
+      _updateStatus = '正在连接下载服务器…';
     });
     File? staged;
     try {
       staged = await _updates.download(
         update,
         onProgress: (v) {
-          if (mounted) setState(() => _updateProgress = v);
+          if (!mounted) return;
+          setState(() {
+            _updateProgress = v;
+            _updateStatus = v >= 1
+                ? '正在校验安装包…'
+                : '下载 ${(v * 100).floor()}%  ·  ${formatDownload(update.size * v)} / ${formatDownload(update.size)}';
+          });
         },
       );
       await desktop.installUpdate(update, staged);
@@ -2577,14 +2454,12 @@ class _WorkspaceState extends State<Workspace> {
     final p = c.profile;
     final config = PortalConfig.parse(p.portal);
     return [
-      modeSettings(),
-      SizedBox(height: gap),
       card(
         area: SurfaceArea.portalSettings,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            section('深澜校园门户', '认证请求只发往配置的入口，不跟随重定向。'),
+            section('深澜校园门户'),
             const SizedBox(height: 12),
             SelectableText(
               config == null ? '尚未配置 · 请填写学校提供的深澜入口' : p.portal,
@@ -2612,7 +2487,6 @@ class _WorkspaceState extends State<Workspace> {
               Divider(color: context.colors.outlineVariant),
               toggle(
                 '允许此 HTTP 门户自动登录',
-                'HTTP 不加密传输，深澜的协议编码不能代替 HTTPS。仅在信任的校网内启用。',
                 p.httpConsent,
                 editable
                     ? (value) async {
@@ -2652,12 +2526,14 @@ class _WorkspaceState extends State<Workspace> {
         ),
       ),
       SizedBox(height: gap),
+      modeSettings(),
+      SizedBox(height: gap),
       card(
         area: SurfaceArea.recoverySettings,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            section('网站连通性与恢复', '每秒并行检测；连续两轮全部失败才判定断网。'),
+            section('网站连通性与恢复'),
             const SizedBox(height: 8),
             SelectableText(p.websites.join('\n')),
             Align(
@@ -2672,15 +2548,13 @@ class _WorkspaceState extends State<Workspace> {
             const SizedBox(height: 8),
             toggle(
               '自动恢复连接',
-              '确认断网后马上尝试恢复 Wi-Fi，目标 3 秒；需要校园认证时耗时可能更长。',
-              p.autoConnect,
-              editable
+              config != null && p.autoConnect && !c.storageFailed,
+              editable && config != null
                   ? (value) => save(c.profile.copyWith(autoConnect: value))
                   : null,
             ),
             toggle(
               '允许切换备用账号',
-              '当前账号被拒绝或重试后仍未上线时，再尝试下一账号。',
               p.fallback,
               editable
                   ? (value) => save(c.profile.copyWith(fallback: value))
@@ -2716,13 +2590,10 @@ class _WorkspaceState extends State<Workspace> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            section('Windows 集成', '关闭主窗口会隐藏到系统托盘；完全退出请使用托盘菜单。'),
+            section('Windows 集成'),
             const SizedBox(height: 8),
             toggle(
               'Windows 登录后启动',
-              startup
-                  ? '已为当前版本登记。下次登录 Windows 时将静默进入托盘。'
-                  : '开启后随当前 Windows 用户登录启动，无需打开主窗口。',
               startup,
               startupSupported && !startupBusy ? setStartup : null,
             ),
@@ -2772,28 +2643,43 @@ class _WorkspaceState extends State<Workspace> {
       ),
     );
     if (input != null && mounted && input != p.portal) {
+      final next = PortalConfig.parse(input)!;
+      final previous = PortalConfig.parse(p.portal);
+      if (p.accounts.isNotEmpty && previous?.uri.origin != next.uri.origin) {
+        final confirmed = await showDialog<bool>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: const Text('更换认证服务器？'),
+            content: Text('新门户 ${next.uri.origin} 将使用已保存的校园账号。请确认这是学校提供的地址。'),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: const Text('取消'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(ctx, true),
+                child: const Text('确认更换'),
+              ),
+            ],
+          ),
+        );
+        if (!mounted || confirmed != true) return;
+      }
       await save(c.profile.copyWith(portal: input, httpConsent: false));
     }
   }
 
-  Widget toggle(
-    String title,
-    String description,
-    bool value,
-    ValueChanged<bool>? changed,
-  ) => SwitchListTile(
-    contentPadding: EdgeInsets.zero,
-    title: Text(
-      title,
-      style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
-    ),
-    subtitle: Text(
-      description,
-      style: TextStyle(fontSize: 12, color: context.colors.onSurfaceVariant),
-    ),
-    value: value,
-    onChanged: changed,
-  );
+  Widget toggle(String title, bool value, ValueChanged<bool>? changed) =>
+      SwitchListTile(
+        contentPadding: EdgeInsets.zero,
+        title: Text(
+          title,
+          style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+        ),
+        dense: true,
+        value: value,
+        onChanged: changed,
+      );
 
   Widget choice(
     String title,
@@ -2825,11 +2711,9 @@ class _WorkspaceState extends State<Workspace> {
     SurfaceArea.header: '顶部栏',
     SurfaceArea.overview: '主连接状态卡',
     SurfaceArea.wifi: 'Wi-Fi 卡片',
-    SurfaceArea.websites: '网站与速率卡片',
-    SurfaceArea.summary: '主页 · 异常统计',
+    SurfaceArea.websites: '网站连通性',
     SurfaceArea.portalStatus: '主页 · 校园门户',
-    SurfaceArea.portalSchedule: '主页 · 门户检查周期',
-    SurfaceArea.recentActivity: '主页 · 最近活动',
+    SurfaceArea.portalSchedule: '主页 · 实时流量',
     SurfaceArea.accountList: '账号 · 连接顺序',
     SurfaceArea.accountHelp: '账号 · 使用说明',
     SurfaceArea.dashboardMode: '主页 · 监测模式',
@@ -2878,7 +2762,7 @@ class _WorkspaceState extends State<Workspace> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          section('背景壁纸', '使用本地 JPG、PNG、WebP 或 BMP，自动铺满窗口。移动或删除图片后使用纯色背景。'),
+          section('背景壁纸'),
           const SizedBox(height: 12),
           Wrap(
             spacing: 8,
@@ -2960,10 +2844,9 @@ class _WorkspaceState extends State<Workspace> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          section('分区域外观', '分别调整各区域的背景模糊和不透明度；文字保持清晰。没有壁纸时使用内置渐变。'),
+          section('分区域外观'),
           toggle(
             '液态玻璃',
-            '全局启用半透、折光边缘和柔和高光；独立设置过的区域仍保留原值。',
             c.profile.appearance.liquidGlass,
             editable
                 ? (v) => saveLook(c.profile.appearance.copyWith(liquidGlass: v))
@@ -3091,7 +2974,7 @@ class _WorkspaceState extends State<Workspace> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            section('显示模式', '跟随 Windows 设置，或为 AutoLink 单独选择模式。'),
+            section('显示模式'),
             const SizedBox(height: 13),
             Align(
               alignment: Alignment.centerLeft,
@@ -3137,7 +3020,7 @@ class _WorkspaceState extends State<Workspace> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            section('主题色', '从预置配色中挑选，也可输入任意 HEX 色值。'),
+            section('主题色'),
             const SizedBox(height: 15),
             Wrap(
               spacing: 12,
@@ -3200,10 +3083,9 @@ class _WorkspaceState extends State<Workspace> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            section('界面细节', '调整卡片圆角、内容密度和动效。'),
+            section('界面细节'),
             toggle(
               '界面动效',
-              '页面、状态和平滑过渡；始终遵守系统的减少动画设置。',
               look.animations,
               editable ? (v) => saveLook(look.copyWith(animations: v)) : null,
             ),
@@ -3227,7 +3109,6 @@ class _WorkspaceState extends State<Workspace> {
             ),
             toggle(
               '紧凑布局',
-              '缩小卡片留白与控件间距。',
               look.compact,
               editable
                   ? (v) => save(
@@ -3354,7 +3235,7 @@ class _AccountDialogState extends State<_AccountDialog> {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                const Text('新账号或变更的账密会通过校园门户验证。验证成功会将本机登录到该账号；已有会话不会被自动退出。'),
+                const Text('验证会登录此账号，请先退出已有会话。'),
                 const SizedBox(height: 12),
                 TextFormField(
                   enabled: !working,
@@ -3639,74 +3520,65 @@ class _RadiusSliderState extends State<_RadiusSlider> {
   );
 }
 
-class _Signal extends CustomPainter {
-  const _Signal(this.tint, this.icon);
-  final Color tint;
-  final IconData icon;
+class _TrafficChart extends CustomPainter {
+  const _TrafficChart(this.samples, this.down, this.up, this.line);
+  final List<DownloadTraffic> samples;
+  final Color down, up, line;
+
   @override
   void paint(Canvas canvas, Size size) {
-    final center = Offset(size.width * .57, size.height * .51);
-    final grid = Paint()
-      ..color = tint.withValues(alpha: .09)
-      ..strokeWidth = 1;
-    for (var x = 10.0; x < size.width; x += 18) {
-      for (var y = 8.0; y < size.height; y += 18) {
-        canvas.drawCircle(Offset(x, y), .75, grid);
+    canvas.drawLine(
+      Offset(0, size.height),
+      Offset(size.width, size.height),
+      Paint()..color = line,
+    );
+    if (samples.length < 2) return;
+    double peak = 1;
+    for (final row in samples) {
+      if (row.bytesPerSecond > peak) peak = row.bytesPerSecond;
+      if (row.uploadBytesPerSecond > peak) peak = row.uploadBytesPerSecond;
+    }
+    for (final download in [true, false]) {
+      final path = Path();
+      for (var i = 0; i < samples.length; i++) {
+        final x =
+            size.width *
+            (websiteHistoryLimit - samples.length + i) /
+            (websiteHistoryLimit - 1);
+        final value = download
+            ? samples[i].bytesPerSecond
+            : samples[i].uploadBytesPerSecond;
+        final y = size.height - 1 - value / peak * (size.height - 2);
+        if (i == 0) {
+          path.moveTo(x, y);
+        } else {
+          path.lineTo(x, y);
+        }
       }
+      final color = download ? down : up;
+      canvas.drawPath(
+        path,
+        Paint()
+          ..color = color
+          ..strokeWidth = 1.8
+          ..strokeJoin = StrokeJoin.round
+          ..style = PaintingStyle.stroke,
+      );
+      path.lineTo(size.width, size.height);
+      path.lineTo(
+        size.width *
+            (websiteHistoryLimit - samples.length) /
+            (websiteHistoryLimit - 1),
+        size.height,
+      );
+      canvas.drawPath(path, Paint()..color = color.withValues(alpha: .07));
     }
-    final ring = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1
-      ..color = tint.withValues(alpha: .24);
-    for (final radius in [41.0, 65.0, 89.0, 114.0]) {
-      canvas.drawCircle(center, radius, ring);
-    }
-    final ray = Paint()
-      ..strokeWidth = 1
-      ..color = tint.withValues(alpha: .26);
-    canvas.drawLine(
-      Offset(center.dx - 115, center.dy),
-      Offset(center.dx + 115, center.dy),
-      ray,
-    );
-    canvas.drawLine(
-      Offset(center.dx, center.dy - 116),
-      Offset(center.dx, center.dy + 116),
-      ray,
-    );
-    for (final (r, t) in [
-      (89.0, -.75),
-      (114.0, 2.8),
-      (65.0, 1.13),
-      (114.0, -.24),
-      (89.0, 2.28),
-    ]) {
-      final dot = center + Offset(math.cos(t) * r, math.sin(t) * r);
-      canvas.drawCircle(dot, 7, Paint()..color = tint.withValues(alpha: .18));
-      canvas.drawCircle(dot, 2.5, Paint()..color = tint);
-    }
-    canvas.drawCircle(center, 35, Paint()..color = tint.withValues(alpha: .19));
-    canvas.drawCircle(center, 35, ring);
-    final painter = TextPainter(
-      textDirection: TextDirection.ltr,
-      text: TextSpan(
-        text: String.fromCharCode(icon.codePoint),
-        style: TextStyle(
-          fontFamily: icon.fontFamily,
-          package: icon.fontPackage,
-          fontSize: 32,
-          color: tint,
-        ),
-      ),
-    )..layout();
-    painter.paint(
-      canvas,
-      center - Offset(painter.width / 2, painter.height / 2),
-    );
-    painter.dispose();
   }
 
   @override
-  bool shouldRepaint(covariant _Signal oldDelegate) =>
-      oldDelegate.tint != tint || oldDelegate.icon != icon;
+  bool shouldRepaint(_TrafficChart oldDelegate) =>
+      oldDelegate.samples != samples ||
+      oldDelegate.down != down ||
+      oldDelegate.up != up ||
+      oldDelegate.line != line;
 }

@@ -1,3 +1,5 @@
+import 'dart:async';
+import 'dart:typed_data';
 import 'dart:convert';
 import 'dart:io';
 
@@ -119,4 +121,101 @@ void main() {
       expect(await update.verify(file), false);
     },
   );
+
+  for (final scenario in [
+    'parallel',
+    'ignored',
+    'malformed',
+    'truncated',
+    'corrupt',
+  ]) {
+    test('installer ranges: $scenario', () async {
+      final data = Uint8List(2 * 1024 * 1024 + 13);
+      for (var i = 0; i < data.length; i++) {
+        data[i] = i % 251;
+      }
+      final update = ReleaseUpdate.newerFromJson(
+        release(
+          assets: [
+            asset(size: data.length, digest: 'sha256:${sha256.convert(data)}'),
+          ],
+        ),
+        installed,
+      )!;
+      final temp = await Directory.systemTemp.createTemp(
+        'autolink-parts-test-',
+      );
+      addTearDown(() => temp.delete(recursive: true));
+      var requests = 0, full = 0, active = 0, peak = 0;
+      final ranges = <String>[];
+      final firstWave = Completer<void>();
+      Future<InstallerResponse> fetch(Uri uri, String? range) async {
+        requests++;
+        if (range == null || scenario == 'ignored') {
+          full++;
+          return (
+            source: uri,
+            status: 200,
+            length: data.length,
+            range: null,
+            body: Stream<List<int>>.value(data),
+          );
+        }
+        ranges.add(range);
+        final bounds = range.substring(6).split('-').map(int.parse).toList();
+        final a = bounds.first, b = bounds.last;
+        Stream<List<int>> read() async* {
+          active++;
+          if (active > peak) peak = active;
+          if (active == 4) firstWave.complete();
+          if (scenario == 'parallel') {
+            await firstWave.future.timeout(const Duration(seconds: 3));
+          }
+          if (a == 0) {
+            await Future<void>.delayed(const Duration(milliseconds: 5));
+          }
+          final bytes = data.sublist(a, b + 1);
+          if (a == 0 && scenario == 'corrupt') bytes[0]++;
+          yield a == 0 && scenario == 'truncated' ? bytes.sublist(1) : bytes;
+          active--;
+        }
+
+        return (
+          source: uri,
+          status: 206,
+          length: b - a + 1,
+          range: scenario == 'malformed' && a > 0
+              ? 'bytes 0-2/3'
+              : 'bytes $a-$b/${data.length}',
+          body: read(),
+        );
+      }
+
+      final progress = <double>[];
+      final staged = downloadInstaller(
+        update,
+        fetch,
+        tempRoot: temp,
+        onProgress: progress.add,
+      );
+      if (scenario == 'corrupt') {
+        await expectLater(staged, throwsFormatException);
+        expect(full, 0);
+        expect(await temp.list().length, 0);
+        return;
+      }
+      final file = await staged;
+      expect(await update.verify(file), isTrue);
+      expect(await temp.list().length, 1);
+      expect(progress.last, 1);
+      if (scenario == 'parallel') {
+        expect(peak, 4);
+        expect(ranges.toSet().length, 4);
+        expect(full, 0);
+      } else {
+        expect(full, 1);
+        expect(requests, scenario == 'ignored' ? 1 : 5);
+      }
+    });
+  }
 }

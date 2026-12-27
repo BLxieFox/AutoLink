@@ -70,6 +70,19 @@ if ($InstallerCompiler) {
     Copy-Item -LiteralPath $setup -Destination $dist -Force
     $hash = (Get-FileHash -LiteralPath $setup -Algorithm SHA256).Hash.ToLowerInvariant()
     Set-Content -LiteralPath (Join-Path $dist "$setupName.sha256") -Value "$hash  $setupName" -Encoding ascii
+    # A stable URL for clients sharing an exhausted GitHub API quota.
+    $metadata = [ordered]@{
+        tag_name = "v$appVersion"
+        draft = $false
+        prerelease = $false
+        assets = @([ordered]@{
+            name = $setupName
+            size = (Get-Item -LiteralPath $setup).Length
+            state = 'uploaded'
+            digest = "sha256:$hash"
+        })
+    }
+    $metadata | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $dist 'AutoLink-update.json') -Encoding ascii
     Write-Host "Windows installer: $(Join-Path $dist $setupName)"
 }
 Write-Host "Release archive: $(Join-Path $dist 'AutoLink-Windows-x64.zip')"

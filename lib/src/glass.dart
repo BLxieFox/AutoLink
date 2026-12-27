@@ -30,9 +30,12 @@ class GlassScene extends StatelessWidget {
     final colors = theme.colorScheme;
     return LayoutBuilder(
       builder: (context, size) {
-        final width = (size.maxWidth * MediaQuery.devicePixelRatioOf(context))
-            .round()
-            .clamp(1, 3840);
+        // Bucket resize events and bound both dimensions, including portraits.
+        final width =
+            ((size.maxWidth * MediaQuery.devicePixelRatioOf(context) / 256)
+                        .ceil() *
+                    256)
+                .clamp(256, 2048);
         final wallpaper = appearance.wallpaper;
         return Stack(
           fit: StackFit.expand,
@@ -49,11 +52,15 @@ class GlassScene extends StatelessWidget {
             ),
             if (wallpaper.isNotEmpty) ...[
               RepaintBoundary(
-                child: Image.file(
-                  File(wallpaper),
+                child: Image(
+                  image: ResizeImage(
+                    FileImage(File(wallpaper)),
+                    policy: ResizeImagePolicy.fit,
+                    width: width,
+                    height: 1440,
+                  ),
                   key: ValueKey(wallpaper),
                   fit: BoxFit.cover,
-                  cacheWidth: width,
                   excludeFromSemantics: true,
                   errorBuilder: (_, _, _) => const SizedBox.shrink(),
                 ),
@@ -91,11 +98,13 @@ class GlassFrame extends StatefulWidget {
     required this.style,
     required this.radius,
     required this.liquid,
+    this.keepStructure = false,
     required this.child,
   });
   final SurfaceStyle style;
   final double radius;
   final bool liquid;
+  final bool keepStructure;
   final Widget child;
 
   @override
@@ -115,6 +124,9 @@ class _GlassFrameState extends State<GlassFrame> {
   Widget build(BuildContext context) {
     final dark = Theme.of(context).brightness == Brightness.dark;
     final enabled = widget.style.blur > 0 && widget.style.opacity < 1;
+    if (!enabled && !widget.liquid && !widget.keepStructure) {
+      return widget.child;
+    }
     return MouseRegion(
       onHover: widget.liquid
           ? (event) => _pointer.value = event.localPosition

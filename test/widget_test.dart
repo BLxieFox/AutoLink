@@ -58,6 +58,58 @@ class _WifiDesktop extends _Desktop {
 }
 
 void main() {
+  testWidgets('tray releases the dashboard and shows fresh status on restore', (
+    tester,
+  ) async {
+    final desktop = _Desktop();
+    final probe = FakeWebsite();
+    final c = LinkController(
+      MemoryStore(profile),
+      FakeNetwork(),
+      websiteProbe: probe,
+      poll: false,
+    );
+    addTearDown(c.dispose);
+    await c.initialize(checkOnLoad: false);
+    await tester.pumpWidget(AutoLinkApp(controller: c, desktop: desktop));
+    await tester.pumpAndSettle();
+    expect(find.text('网站连通性'), findsOneWidget);
+    desktop.visible.value = false;
+    await tester.pumpAndSettle();
+    expect(find.text('网站连通性'), findsNothing);
+    probe.respond = (_) => available;
+    await c.refreshWebsite();
+    desktop.visible.value = true;
+    await tester.pumpAndSettle();
+    expect(find.text('3 / 3 个网站可达'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+    'home recovery switch persists and disabling it keeps monitoring',
+    (tester) async {
+      final store = MemoryStore(profile);
+      final c = LinkController(
+        store,
+        FakeNetwork(),
+        websiteProbe: FakeWebsite(),
+        poll: false,
+      );
+      addTearDown(c.dispose);
+      await c.initialize(checkOnLoad: false);
+      await tester.pumpWidget(AutoLinkApp(controller: c, desktop: _Desktop()));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.byType(Switch));
+      await tester.tap(find.byType(Switch));
+      await tester.pumpAndSettle();
+      expect(store.value.autoConnect, isFalse);
+      await c.monitorWebsite();
+      await c.monitorWebsite();
+      await tester.pumpAndSettle();
+      expect(find.text('公网连接中断'), findsOneWidget);
+    },
+  );
+
   testWidgets(
     'glass dashboard stays composed and responsive without per-tile blur',
     (tester) async {
@@ -155,11 +207,16 @@ void main() {
     await tester.pumpWidget(AutoLinkApp(controller: c, desktop: _Desktop()));
     await tester.pumpAndSettle();
     expect(find.text('日常模式'), findsOneWidget);
-    expect(find.textContaining('当前：日常模式'), findsOneWidget);
+    Set<MonitorMode> selected() => tester
+        .widget<SegmentedButton<MonitorMode>>(
+          find.byType(SegmentedButton<MonitorMode>),
+        )
+        .selected;
+    expect(selected(), {MonitorMode.daily});
     await tester.tap(find.text('游戏模式'));
     await tester.pumpAndSettle();
     expect(c.monitorMode, MonitorMode.game);
-    expect(find.textContaining('当前：游戏模式'), findsOneWidget);
+    expect(selected(), {MonitorMode.game});
     await tester.tap(find.text('连接设置'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('选择游戏 EXE'));
@@ -217,7 +274,7 @@ void main() {
     await c.initialize(checkOnLoad: false);
     await tester.pumpWidget(AutoLinkApp(controller: c, desktop: _Desktop()));
     await tester.pumpAndSettle();
-    expect(find.text('累计 3 次已记录异常'), findsOneWidget);
+    expect(find.text('断网 3 次'), findsOneWidget);
     await tester.tap(find.text('异常统计'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('自定义时间段'));

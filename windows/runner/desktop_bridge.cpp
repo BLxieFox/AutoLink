@@ -248,7 +248,9 @@ DesktopBridge::DesktopBridge(HWND window, flutter::BinaryMessenger* messenger)
   channel_->SetMethodCallHandler([this](const auto& call, auto result) {
     if (HandleWifiMethod(call, *result)) return;
     const auto& method = call.method_name();
-    if (method == "downloadCounters") {
+    if (method == "windowVisible") {
+      result->Success(Value(IsWindowVisible(window_) != FALSE && !IsIconic(window_)));
+    } else if (method == "downloadCounters") {
       ReadDownloadCounters(*result);
     } else if (method == "runningExecutables") {
       ListRunningExecutables(*result);
@@ -397,6 +399,11 @@ void DesktopBridge::Quit() {
 
 std::optional<LRESULT> DesktopBridge::HandleMessage(UINT message, WPARAM wparam,
                                                      LPARAM lparam) {
+  if (message == WM_SHOWWINDOW || message == WM_SIZE) {
+    const bool visible = message == WM_SHOWWINDOW
+        ? wparam != 0 : (wparam != SIZE_MINIMIZED && IsWindowVisible(window_) != FALSE);
+    channel_->InvokeMethod("visibility", std::make_unique<Value>(visible));
+  }
   if (message == taskbar_created_ && taskbar_created_) {
     AddTray();
     if (!has_tray_) ShowWindowAndFocus();

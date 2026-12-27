@@ -82,7 +82,14 @@ abstract interface class WebsiteProbe {
 }
 
 class HttpsWebsiteProbe implements WebsiteProbe {
-  const HttpsWebsiteProbe();
+  final _clients = <Uri, HttpClient>{};
+
+  void close() {
+    for (final client in _clients.values) {
+      client.close(force: true);
+    }
+    _clients.clear();
+  }
 
   static WebsiteOutcome classify(Uri target, int code, String? location) {
     if (code >= 200 && code < 300) return WebsiteOutcome.success;
@@ -106,13 +113,26 @@ class HttpsWebsiteProbe implements WebsiteProbe {
     Duration timeout = websiteTimeout,
   }) async {
     final clock = Stopwatch()..start();
-    final client = HttpClient()..findProxy = (_) => 'DIRECT';
+    // Keep healthy connections between rounds. A failed host only retires
+    // its own sockets, leaving the other probes' time budgets intact.
+    if (_clients.length >= maxWebsites && !_clients.containsKey(target)) {
+      _clients.remove(_clients.keys.first)?.close();
+    }
+    final client = _clients.putIfAbsent(
+      target,
+      () => HttpClient()
+        ..idleTimeout = const Duration(seconds: 3)
+        ..findProxy = (_) => 'DIRECT',
+    );
+    var complete = false;
     try {
       return await (() async {
         final request = await client.headUrl(target);
         request.followRedirects = false;
         request.headers.set(HttpHeaders.cacheControlHeader, 'no-cache');
         final response = await request.close();
+        await response.drain<void>();
+        complete = true;
         return WebsiteResult(
           classify(
             target,
@@ -132,7 +152,9 @@ class HttpsWebsiteProbe implements WebsiteProbe {
     } catch (_) {
       return WebsiteResult(WebsiteOutcome.requestError, clock.elapsed);
     } finally {
-      client.close(force: true);
+      if (!complete && identical(_clients[target], client)) {
+        _clients.remove(target)?.close(force: true);
+      }
     }
   }
 }

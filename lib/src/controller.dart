@@ -57,6 +57,9 @@ class LinkController extends ChangeNotifier {
   final WebsiteProbe? websiteProbe;
   final DownloadMonitor? downloadMonitor;
   DownloadTraffic? downloadTraffic;
+  final _trafficHistory = <DownloadTraffic>[];
+  List<DownloadTraffic> get trafficHistory =>
+      List.unmodifiable(_trafficHistory);
   int downloadedThisSession = 0;
   bool downloadRechecking = false;
   bool get heavyDownload =>
@@ -72,16 +75,15 @@ class LinkController extends ChangeNotifier {
   Map<Uri, WebsiteResult> websiteResults = const {};
   DateTime? websiteCheckedAt;
   // Oldest first. Only completed rounds for the active target set are retained.
-  final _websiteHistory = <Map<Uri, WebsiteResult>>[];
-  List<bool> historyFor(Uri target) => [
-    for (final round in _websiteHistory)
-      if (round[target] case final result?) result.reachable,
-  ];
+  final _websiteHistory = <Uri, List<bool>>{};
+  List<bool> historyFor(Uri target) =>
+      List.unmodifiable(_websiteHistory[target] ?? const <bool>[]);
   Duration? lastRecoveryTime;
   (WifiConnection, DateTime)? _lastWorkingWifi;
   bool _rememberingWifi = false;
   Completer<void>? _routineStatus;
-  List<Uri> get websiteTargets =>
+  List<Uri>? _targets;
+  List<Uri> get websiteTargets => _targets ??=
       parseWebsiteList(profile.websites) ?? parseWebsiteList(defaultWebsites)!;
   bool get anyWebsiteReachable =>
       websiteResults.values.any((item) => item.reachable);
@@ -104,6 +106,7 @@ class LinkController extends ChangeNotifier {
   String detail = '正在读取本机配置';
   DateTime? lastCheck, nextCheck, _retryAfter, _policyUntil;
   final List<Activity> _activity = [];
+  Activity? get latestActivity => _activity.firstOrNull;
   List<Activity> get activity => List.unmodifiable(_activity);
   final Set<String> _rejected = {};
   bool _disposed = false, _pending = false, _editingAccount = false;
@@ -308,6 +311,7 @@ class LinkController extends ChangeNotifier {
     }
     try {
       profile = await store.load();
+      _targets = null;
     } catch (_) {
       storageFailed = true;
       _log('无法读取本机配置；已停用自动登录，原文件未覆盖。', ActivityKind.warning);
@@ -366,6 +370,7 @@ class LinkController extends ChangeNotifier {
       _modeChanged(oldMode);
       if (oldSettings.overlay != next.modes.overlay) _syncOverlay();
       if (websiteChanged) {
+        _targets = null;
         ++_websiteRevision;
         _websiteFlight = null;
         _websiteHistory.clear();
@@ -483,6 +488,7 @@ class LinkController extends ChangeNotifier {
     }
     if (current == MonitorMode.game && !profile.modes.overlay) {
       downloadTraffic = null;
+      _trafficHistory.clear();
     }
     _syncOverlay();
   }
@@ -526,7 +532,15 @@ class LinkController extends ChangeNotifier {
 
   void _applyTraffic(DownloadTraffic? traffic) {
     downloadTraffic = traffic;
-    if (traffic != null) downloadedThisSession = traffic.sessionBytes;
+    if (traffic != null) {
+      downloadedThisSession = traffic.sessionBytes;
+      if (_trafficHistory.length == websiteHistoryLimit) {
+        _trafficHistory.removeAt(0);
+      }
+      _trafficHistory.add(traffic);
+    } else {
+      _trafficHistory.clear();
+    }
     if (profile.modes.overlay) unawaited(_renderOverlay(traffic));
   }
 
@@ -589,9 +603,10 @@ class LinkController extends ChangeNotifier {
     downloadRechecking = false;
     final previous = websiteResults;
     websiteResults = Map.unmodifiable(Map.fromIterables(targets, results));
-    _websiteHistory.add(websiteResults);
-    if (_websiteHistory.length > websiteHistoryLimit) {
-      _websiteHistory.removeAt(0);
+    for (final target in targets) {
+      final history = _websiteHistory.putIfAbsent(target, () => []);
+      if (history.length == websiteHistoryLimit) history.removeAt(0);
+      history.add(websiteResults[target]!.reachable);
     }
     final checkedAt = websiteCheckedAt = _now();
     final reachable = anyWebsiteReachable;
@@ -642,7 +657,9 @@ class LinkController extends ChangeNotifier {
         ActivityKind.warning,
       );
     }
-    if (reachable && profile.autoConnect) unawaited(_rememberWifi());
+    if (reachable && profile.autoConnect && profile.portal.isNotEmpty) {
+      unawaited(_rememberWifi());
+    }
     _emit();
   }
 
@@ -712,6 +729,7 @@ class LinkController extends ChangeNotifier {
       !saving &&
       (!busy || _routineStatus != null) &&
       !_editingAccount &&
+      profile.portal.isNotEmpty &&
       profile.autoConnect &&
       websiteOutageConfirmed;
 
@@ -973,7 +991,14 @@ class LinkController extends ChangeNotifier {
             ip,
             stillAllowed: () => active() && (!recover || !anyWebsiteReachable),
           );
-          if (!active() || result.kind == LoginKind.canceled) return;
+          if (!active()) return;
+          if (result.kind == LoginKind.canceled) {
+            _set(
+              LinkState.unconfirmed,
+              recover && anyWebsiteReachable ? '网站已恢复，已停止自动认证' : '认证已取消',
+            );
+            return;
+          }
           _log(
             '账号 #$slot · ${result.message}',
             result.kind == LoginKind.accepted ||
@@ -1414,6 +1439,7 @@ class LinkController extends ChangeNotifier {
     _websiteTimer?.cancel();
     _gameTimer?.cancel();
     _overlayTimer?.cancel();
+    if (websiteProbe case final HttpsWebsiteProbe probe) probe.close();
     super.dispose();
   }
 }

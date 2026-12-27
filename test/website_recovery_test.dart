@@ -110,6 +110,46 @@ void main() {
     },
   );
 
+  test(
+    'initial setup monitors without cycling an unconfigured Wi-Fi',
+    () async {
+      final wifi = FakeWifi();
+      final network = FakeNetwork();
+      final c = await start(
+        FakeWebsite(),
+        network,
+        wifi,
+        settings: const Profile(),
+      );
+      await c.monitorWebsite();
+      await c.monitorWebsite();
+      expect(c.websiteOutageConfirmed, isTrue);
+      expect(wifi.disconnects, 0);
+      expect(network.attempts, isEmpty);
+    },
+  );
+
+  test(
+    'recovery during authentication clears the pending connection state',
+    () async {
+      final web = FakeWebsite();
+      final net = FakeNetwork();
+      final c = await start(web, net, null);
+      net.respond = (_, allowed) async {
+        web.respond = (_) => available;
+        await c.refreshWebsite();
+        expect(allowed(), isFalse);
+        return const LoginResult(LoginKind.canceled, 'canceled');
+      };
+      await c.monitorWebsite();
+      await c.monitorWebsite();
+      expect(net.attempts, ['1']);
+      expect(c.state, LinkState.unconfirmed);
+      expect(c.busy, isFalse);
+      expect(c.anyWebsiteReachable, isTrue);
+    },
+  );
+
   test('keeps only 30 chronological rounds for the dashboard trend', () async {
     final web = FakeWebsite();
     final c = await start(web, FakeNetwork(), null);
