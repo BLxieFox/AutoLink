@@ -1,7 +1,7 @@
 name: autolink
 description: AutoLink campus network assistant for Windows.
 publish_to: 'none'
-version: 1.13.2+22
+version: 1.14.0+23
 
 environment:
   sdk: ^3.13.3

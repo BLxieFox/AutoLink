@@ -99,13 +99,101 @@ String? parseGameExecutable(String input) {
   return name;
 }
 
+enum IslandField {
+  text('文本'),
+  clock('时间'),
+  cpu('CPU 利用率'),
+  memory('内存利用率'),
+  download('下载'),
+  upload('上传');
+
+  const IslandField(this.label);
+  final String label;
+}
+
+class IslandSettings {
+  const IslandSettings({
+    this.alerts = false,
+    this.speech = true,
+    this.pinned = false,
+    this.text = 'AutoLink',
+    this.fields = const {
+      IslandField.clock,
+      IslandField.download,
+      IslandField.upload,
+    },
+  });
+
+  final bool alerts, speech, pinned;
+  final String text;
+  final Set<IslandField> fields;
+  bool get needsTraffic =>
+      pinned &&
+      (fields.contains(IslandField.download) ||
+          fields.contains(IslandField.upload));
+
+  IslandSettings copyWith({
+    bool? alerts,
+    bool? speech,
+    bool? pinned,
+    String? text,
+    Set<IslandField>? fields,
+  }) => IslandSettings(
+    alerts: alerts ?? this.alerts,
+    speech: speech ?? this.speech,
+    pinned: pinned ?? this.pinned,
+    text: text ?? this.text,
+    fields: fields == null || fields.isEmpty
+        ? this.fields
+        : Set.unmodifiable(fields),
+  );
+
+  Map<String, Object> toJson() => {
+    'alerts': alerts,
+    'speech': speech,
+    'pinned': pinned,
+    'text': text,
+    'fields': [
+      for (final field in IslandField.values)
+        if (fields.contains(field)) field.name,
+    ],
+  };
+
+  factory IslandSettings.fromJson(Object? data) {
+    if (data is! Map) return const IslandSettings();
+    final names = data['fields'];
+    final text = data['text'];
+    return const IslandSettings().copyWith(
+      alerts: data['alerts'] == true,
+      speech: data['speech'] != false,
+      pinned: data['pinned'] == true,
+      text:
+          text is String &&
+              text.trim().isNotEmpty &&
+              text.runes.length <= 24 &&
+              !RegExp(r'[\x00-\x1f]').hasMatch(text)
+          ? text.trim()
+          : null,
+      fields: names is List
+          ? {
+              for (final field in IslandField.values)
+                if (names.contains(field.name)) field,
+            }
+          : null,
+    );
+  }
+}
+
 class ModeSettings {
   const ModeSettings({
     this.manual = MonitorMode.daily,
     this.autoGame = true,
     this.games = const [],
     this.overlay = false,
+    this.island = const IslandSettings(),
   });
+  final IslandSettings island;
+  bool get needsTraffic => overlay || island.needsTraffic;
   final MonitorMode manual;
   final bool autoGame, overlay;
   final List<String> games;
@@ -114,11 +202,13 @@ class ModeSettings {
     MonitorMode? manual,
     bool? autoGame,
     bool? overlay,
+    IslandSettings? island,
     List<String>? games,
   }) => ModeSettings(
     manual: manual ?? this.manual,
     autoGame: autoGame ?? this.autoGame,
     overlay: overlay ?? this.overlay,
+    island: island ?? this.island,
     games: games == null ? this.games : List.unmodifiable(games),
   );
 
@@ -126,12 +216,14 @@ class ModeSettings {
     'manual': manual.name,
     'autoGame': autoGame,
     'overlay': overlay,
+    'island': island.toJson(),
     'games': games,
   };
   factory ModeSettings.fromJson(Map<String, dynamic> data) => ModeSettings(
     manual: data['manual'] == 'game' ? MonitorMode.game : MonitorMode.daily,
     autoGame: data['autoGame'] != false,
     overlay: data['overlay'] == true,
+    island: IslandSettings.fromJson(data['island']),
     games: List.unmodifiable(
       ((data['games'] as List?) ?? [])
           .whereType<String>()

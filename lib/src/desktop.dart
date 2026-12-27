@@ -98,6 +98,25 @@ class Desktop {
   Future<String?> pickGame() => channel.invokeMethod<String>('pickGame');
   Future<String?> pickWallpaper() =>
       channel.invokeMethod<String>('pickWallpaper');
+  Future<void> configureIsland(
+    IslandSettings settings, {
+    required bool animations,
+    DateTime? offlineSince,
+    Duration? recoveredAfter,
+    bool announce = false,
+  }) => channel.invokeMethod<void>('configureIsland', {
+    ...settings.toJson(),
+    'animations': animations,
+    'since': offlineSince?.millisecondsSinceEpoch,
+    'duration': recoveredAfter?.inSeconds,
+    'announce': announce,
+  });
+
+  Future<void> islandTraffic(String down, String up) =>
+      channel.invokeMethod<void>('islandTraffic', [down, up]);
+
+  Future<void> previewIsland() => channel.invokeMethod<void>('previewIsland');
+
   Future<void> showTrafficOverlay(List<String>? lines) =>
       channel.invokeMethod<void>('trafficOverlay', lines);
   Future<void> openPortal(Uri uri) async {

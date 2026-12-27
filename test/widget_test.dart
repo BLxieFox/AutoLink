@@ -29,6 +29,12 @@ class _Desktop extends Desktop {
     _TestGame('42', 'Ocean Trek'),
     _TestGame('123', 'Paper City'),
   ];
+  int previews = 0;
+  @override
+  Future<void> previewIsland() async {
+    previews++;
+  }
+
   Uri? openedPortal;
   @override
   Future<List<String>> runningExecutables() async => [
@@ -153,6 +159,55 @@ void main() {
       expect(find.text('Paper City'), findsOneWidget);
       expect(find.text('Ocean Trek'), findsNothing);
       await tap('取消');
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'island settings preview, customize text, toggle alerts independently',
+    (tester) async {
+      tester.view.physicalSize = const Size(635, 490);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final desktop = _Desktop();
+      final c = LinkController(
+        MemoryStore(profile),
+        FakeNetwork(),
+        poll: false,
+      );
+      addTearDown(c.dispose);
+      await c.initialize(checkOnLoad: false);
+      await tester.pumpWidget(AutoLinkApp(controller: c, desktop: desktop));
+      await tester.pumpAndSettle();
+      Future<void> tap(String label) async {
+        final target = find.text(label).last;
+        await tester.ensureVisible(target);
+        await tester.pumpAndSettle();
+        await tester.tap(target);
+        await tester.pumpAndSettle();
+      }
+
+      await tap('连接设置');
+      await tap('预览动效');
+      expect(desktop.previews, 1);
+      expect(c.profile.modes.island.pinned, false);
+      await tap('常驻显示');
+      await tap('文本');
+      await tap('AutoLink');
+      await tester.enterText(find.byType(TextFormField), '工作中');
+      await tap('保存');
+      await tap('CPU 利用率');
+      await tap('内存利用率');
+      await tap('断网预警');
+      await tap('语音播报断网时间');
+      await tap('断网预警');
+      final config = c.profile.modes.island;
+      expect(config.alerts, false);
+      expect(config.pinned, true);
+      expect(config.speech, false);
+      expect(config.text, '工作中');
+      expect(config.fields, containsAll(IslandField.values));
       expect(tester.takeException(), isNull);
     },
   );

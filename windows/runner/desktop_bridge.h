@@ -1,6 +1,7 @@
 #ifndef RUNNER_DESKTOP_BRIDGE_H_
 #define RUNNER_DESKTOP_BRIDGE_H_
 
+#include "network_island.h"
 #include <windows.h>
 #include <shellapi.h>
 
@@ -30,6 +31,7 @@ class DesktopBridge {
   void Quit();
   HWND window_;
   HWND overlay_ = nullptr;
+  NetworkIsland island_;
   UINT taskbar_created_;
   NOTIFYICONDATAW icon_{};
   bool has_tray_ = false;

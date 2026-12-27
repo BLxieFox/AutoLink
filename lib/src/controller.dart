@@ -324,6 +324,7 @@ class LinkController extends ChangeNotifier {
       hiddenLaunch ? '启动方式：托盘静默启动' : '启动方式：打开主窗口',
     );
     _syncGameRules();
+    _syncIsland();
     _syncOverlay();
     _emit();
     if (checkOnLoad) {
@@ -362,13 +363,23 @@ class LinkController extends ChangeNotifier {
       final websiteChanged = !listEquals(next.websites, profile.websites);
       final oldMode = monitorMode;
       final oldSettings = profile.modes;
+      final animationsChanged =
+          profile.appearance.animations != next.appearance.animations;
       profile = next;
       if (oldSettings.autoGame != next.modes.autoGame ||
           !listEquals(oldSettings.games, next.modes.games)) {
         _syncGameRules();
       }
       _modeChanged(oldMode);
-      if (oldSettings.overlay != next.modes.overlay) _syncOverlay();
+      if (animationsChanged || oldSettings.island != next.modes.island) {
+        _syncIsland();
+      }
+      if (oldMode == monitorMode &&
+          (oldSettings.overlay != next.modes.overlay ||
+              oldSettings.island.needsTraffic !=
+                  next.modes.island.needsTraffic)) {
+        _syncOverlay();
+      }
       if (websiteChanged) {
         _targets = null;
         ++_websiteRevision;
@@ -379,6 +390,7 @@ class LinkController extends ChangeNotifier {
         websiteCheckedAt = null;
         internetReachable = null;
         _websiteFailures = 0;
+        _syncIsland();
         _nextRecoveryCheck = null;
         if (poll) unawaited(monitorWebsite());
       }
@@ -486,7 +498,7 @@ class LinkController extends ChangeNotifier {
       _websiteFlight = null;
       if (poll) unawaited(monitorWebsite());
     }
-    if (current == MonitorMode.game && !profile.modes.overlay) {
+    if (current == MonitorMode.game && !profile.modes.needsTraffic) {
       downloadTraffic = null;
       _trafficHistory.clear();
     }
@@ -501,15 +513,44 @@ class LinkController extends ChangeNotifier {
     }
   }
 
+  void _syncIsland({Duration? recoveredAfter, bool announce = false}) {
+    final settings = profile.modes.island;
+    final start = settings.alerts && websiteOutageConfirmed
+        ? _outages.firstOrNull?.detectedAt
+        : null;
+    unawaited(_sendIsland(settings, start, recoveredAfter, announce));
+  }
+
+  Future<void> _sendIsland(
+    IslandSettings settings,
+    DateTime? start,
+    Duration? duration,
+    bool announce,
+  ) async {
+    try {
+      await desktop?.configureIsland(
+        settings,
+        animations: profile.appearance.animations,
+        offlineSince: start,
+        recoveredAfter: duration,
+        announce: announce && settings.speech,
+      );
+    } catch (_) {
+      // A display failure must never delay or disable automatic recovery.
+    }
+  }
+
   void _syncOverlay() {
     _overlayTimer?.cancel();
     if (_disposed || desktop == null) return;
-    if (!profile.modes.overlay) {
-      unawaited(_renderOverlay(null));
-      if (monitorMode == MonitorMode.game) downloadTraffic = null;
+    unawaited(_renderOverlay(downloadTraffic));
+    if (!profile.modes.needsTraffic) {
+      if (monitorMode == MonitorMode.game) {
+        downloadTraffic = null;
+        _trafficHistory.clear();
+      }
       return;
     }
-    unawaited(_renderOverlay(downloadTraffic));
     if (poll && (monitorMode == MonitorMode.game || websiteProbe == null)) {
       unawaited(_sampleOverlay());
       _overlayTimer = Timer.periodic(
@@ -522,7 +563,7 @@ class LinkController extends ChangeNotifier {
   Future<void> _sampleOverlay() async {
     final traffic = await _sampleTraffic();
     if (_disposed ||
-        !profile.modes.overlay ||
+        !profile.modes.needsTraffic ||
         (monitorMode != MonitorMode.game && websiteProbe != null)) {
       return;
     }
@@ -541,23 +582,30 @@ class LinkController extends ChangeNotifier {
     } else {
       _trafficHistory.clear();
     }
-    if (profile.modes.overlay) unawaited(_renderOverlay(traffic));
+    if (profile.modes.needsTraffic) {
+      unawaited(_renderOverlay(traffic, sample: true));
+    }
   }
 
-  Future<void> _renderOverlay(DownloadTraffic? traffic) async {
+  Future<void> _renderOverlay(
+    DownloadTraffic? traffic, {
+    bool sample = false,
+  }) async {
+    final system = desktop;
+    if (system == null) return;
+    final mode = profile.modes;
+    final down = traffic == null
+        ? '—'
+        : formatDownload(traffic.bytesPerSecond, rate: true);
+    final up = traffic == null
+        ? '—'
+        : formatDownload(traffic.uploadBytesPerSecond, rate: true);
     try {
-      await desktop?.showTrafficOverlay(
-        !profile.modes.overlay
-            ? null
-            : [
-                traffic == null
-                    ? '—'
-                    : formatDownload(traffic.bytesPerSecond, rate: true),
-                traffic == null
-                    ? '—'
-                    : formatDownload(traffic.uploadBytesPerSecond, rate: true),
-              ],
-      );
+      await Future.wait([
+        if (mode.overlay || !sample)
+          system.showTrafficOverlay(mode.overlay ? [down, up] : null),
+        if (mode.island.needsTraffic) system.islandTraffic(down, up),
+      ]);
     } catch (_) {
       // Counter display never affects recovery decisions.
     }
@@ -637,7 +685,16 @@ class LinkController extends ChangeNotifier {
         ++_websiteFailures;
       }
     }
+    final continuing =
+        _outages.isNotEmpty && _outages.first.recoveredAt == null;
     _updateOutages(wasOutage: wasOutage, reachable: reachable, at: checkedAt);
+    if (websiteOutageConfirmed != wasOutage && profile.modes.island.alerts) {
+      // Resume an existing incident silently. Only new transitions speak.
+      _syncIsland(
+        recoveredAfter: reachable ? lastRecoveryTime ?? Duration.zero : null,
+        announce: reachable || !continuing,
+      );
+    }
     for (final MapEntry(key: target, value: result) in websiteResults.entries) {
       if (previous[target]?.outcome == result.outcome &&
           previous[target]?.statusCode == result.statusCode) {

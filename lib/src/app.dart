@@ -1365,7 +1365,8 @@ class _WorkspaceState extends State<Workspace> {
             ],
           ),
           const SizedBox(height: 12),
-          if (c.monitorMode == MonitorMode.game && !c.profile.modes.overlay)
+          if (c.monitorMode == MonitorMode.game &&
+              !c.profile.modes.needsTraffic)
             Text(
               '游戏模式已暂停流量采样',
               style: TextStyle(fontSize: 12, color: colors.onSurfaceVariant),
@@ -2066,6 +2067,115 @@ class _WorkspaceState extends State<Workspace> {
   Future<bool> saveModes(ModeSettings modes) =>
       save(c.profile.copyWith(modes: modes), appearanceOnly: true);
 
+  Widget islandSettings() {
+    final options = c.profile.modes.island;
+    final fields = options.fields;
+    Future<bool> change(IslandSettings value) =>
+        saveModes(c.profile.modes.copyWith(island: value));
+    return card(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Expanded(child: section('灵动岛')),
+              TextButton.icon(
+                onPressed: !editable || c.websiteOutageConfirmed
+                    ? null
+                    : () async {
+                        try {
+                          await desktop.previewIsland();
+                        } catch (_) {
+                          if (mounted) message('无法显示预警预览。');
+                        }
+                      },
+                icon: const Icon(Icons.play_arrow_rounded, size: 18),
+                label: const Text('预览动效'),
+              ),
+            ],
+          ),
+          toggle(
+            '断网预警',
+            options.alerts,
+            editable ? (on) => change(options.copyWith(alerts: on)) : null,
+          ),
+          if (options.alerts)
+            toggle(
+              '语音播报断网时间',
+              options.speech,
+              editable ? (on) => change(options.copyWith(speech: on)) : null,
+            ),
+          toggle(
+            '常驻显示',
+            options.pinned,
+            editable ? (on) => change(options.copyWith(pinned: on)) : null,
+          ),
+          if (options.pinned) ...[
+            const SizedBox(height: 6),
+            Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              children: [
+                for (final field in IslandField.values)
+                  FilterChip(
+                    label: Text(field.label),
+                    selected: fields.contains(field),
+                    onSelected:
+                        !editable ||
+                            (fields.length == 1 && fields.contains(field))
+                        ? null
+                        : (selected) {
+                            final next = {...fields};
+                            if (selected) {
+                              next.add(field);
+                            } else {
+                              next.remove(field);
+                            }
+                            change(options.copyWith(fields: next));
+                          },
+                  ),
+              ],
+            ),
+            if (fields.contains(IslandField.text))
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                title: Text(
+                  options.text,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                trailing: const Icon(Icons.edit_outlined, size: 18),
+                onTap: !editable
+                    ? null
+                    : () async {
+                        final value = await showDialog<String>(
+                          context: context,
+                          builder: (_) => _InputDialog(
+                            title: '自定义文本',
+                            initial: options.text,
+                            label: '常驻文本',
+                            hint: '最多 24 个字符',
+                            maxLength: 24,
+                            validate: (v) =>
+                                (v ?? '').trim().isEmpty ||
+                                    (v ?? '').runes.length > 24
+                                ? '请输入 1 至 24 个字符'
+                                : null,
+                          ),
+                        );
+                        if (value != null && mounted && editable) {
+                          await change(
+                            c.profile.modes.island.copyWith(text: value),
+                          );
+                        }
+                      },
+              ),
+          ],
+        ],
+      ),
+    );
+  }
+
   Widget modeSettings() {
     final modes = c.profile.modes;
     return card(
@@ -2453,6 +2563,8 @@ class _WorkspaceState extends State<Workspace> {
       ),
       SizedBox(height: gap),
       modeSettings(),
+      SizedBox(height: gap),
+      islandSettings(),
       SizedBox(height: gap),
       card(
         child: Column(
@@ -3200,9 +3312,10 @@ class _InputDialog extends StatefulWidget {
     required this.hint,
     required this.validate,
     this.maxLines = 1,
+    this.maxLength = 1024,
   });
   final String title, initial, label, hint;
-  final int maxLines;
+  final int maxLines, maxLength;
   final String? Function(String?) validate;
   @override
   State<_InputDialog> createState() => _InputDialogState();
@@ -3233,7 +3346,7 @@ class _InputDialogState extends State<_InputDialog> {
         child: TextFormField(
           controller: input,
           autofocus: true,
-          maxLength: 1024,
+          maxLength: widget.maxLength,
           maxLines: widget.maxLines,
           decoration: InputDecoration(
             labelText: widget.label,

@@ -13,6 +13,35 @@ import 'website_recovery_test.dart'
 
 class _Desktop extends FakeWifi {
   final running = <String>{};
+  final islandFrames =
+      <
+        ({
+          IslandSettings settings,
+          DateTime? start,
+          Duration? recovery,
+          bool speak,
+        })
+      >[];
+  final islandRates = <(String, String)>[];
+  @override
+  Future<void> configureIsland(
+    IslandSettings settings, {
+    required bool animations,
+    DateTime? offlineSince,
+    Duration? recoveredAfter,
+    bool announce = false,
+  }) async {
+    islandFrames.add((
+      settings: settings,
+      start: offlineSince,
+      recovery: recoveredAfter,
+      speak: announce,
+    ));
+  }
+
+  @override
+  Future<void> islandTraffic(String down, String up) async =>
+      islandRates.add((down, up));
   bool snapshotFails = false;
   final notices = <MonitorMode>[];
   final frames = <List<String>?>[];
@@ -119,6 +148,126 @@ void main() {
       expect(decoded.appearance.wallpaperShade, .4);
     },
   );
+
+  test('island preferences stay independent and ignore unknown fields', () {
+    const options = IslandSettings(
+      pinned: true,
+      alerts: false,
+      speech: false,
+      text: '你好',
+      fields: {
+        IslandField.text,
+        IslandField.cpu,
+        IslandField.memory,
+        IslandField.upload,
+      },
+    );
+    final saved = Profile.decode(
+      const Profile(modes: ModeSettings(island: options)).encode(),
+    ).modes.island;
+    expect(saved.toJson(), options.toJson());
+    expect(saved.needsTraffic, true);
+    expect(saved.copyWith(pinned: false, alerts: true).needsTraffic, false);
+    expect(
+      IslandSettings.fromJson({
+        'fields': ['missing'],
+      }).fields,
+      isNotEmpty,
+    );
+    expect(IslandSettings.fromJson(null).alerts, false);
+    expect(IslandSettings.fromJson(null).pinned, false);
+  });
+
+  test(
+    'one alert per confirmed outage with the matching recovery duration',
+    () async {
+      var now = DateTime(2026, 12, 1, 15, 6, 7);
+      final desktop = _Desktop();
+      final sites = FakeWebsite();
+      final c = LinkController(
+        MemoryStore(
+          profile.copyWith(
+            modes: const ModeSettings(island: IslandSettings(alerts: true)),
+          ),
+        ),
+        FakeNetwork(),
+        poll: false,
+        desktop: desktop,
+        websiteProbe: sites,
+        now: () => now,
+      );
+      addTearDown(c.dispose);
+      await c.initialize(checkOnLoad: false);
+      await c.refreshWebsite();
+      expect(desktop.islandFrames, hasLength(1));
+      await c.refreshWebsite();
+      expect(desktop.islandFrames.last.start, now);
+      expect(desktop.islandFrames.last.speak, true);
+      expect(desktop.islandFrames.last.settings.pinned, false);
+      now = now.add(const Duration(seconds: 9));
+      await c.refreshWebsite();
+      expect(desktop.islandFrames, hasLength(2));
+      sites.respond = (_) => available;
+      await c.refreshWebsite();
+      await c.refreshWebsite();
+      expect(desktop.islandFrames, hasLength(3));
+      expect(desktop.islandFrames.last.start, isNull);
+      expect(desktop.islandFrames.last.recovery, const Duration(seconds: 9));
+      expect(desktop.islandFrames.last.speak, true);
+    },
+  );
+
+  test(
+    'pinned island can opt out of alerts during outages and keep its traffic',
+    () async {
+      const pinned = IslandSettings(pinned: true);
+      final (c, d, counters, sites) = await start(
+        const ModeSettings(manual: MonitorMode.game, island: pinned),
+        poll: true,
+      );
+      await Future<void>.delayed(Duration.zero);
+      expect(counters.calls, 1);
+      expect(d.islandRates.last, ('1.00 MiB/s', '4.0 KiB/s'));
+      expect(d.frames.last, isNull);
+      await c.refreshWebsite();
+      await c.refreshWebsite();
+      expect(c.websiteOutageConfirmed, true);
+      expect(d.islandFrames, hasLength(1));
+      Future<void> update(IslandSettings settings) async {
+        await c.save(
+          c.profile.copyWith(modes: c.profile.modes.copyWith(island: settings)),
+          affectsConnection: false,
+        );
+      }
+
+      await update(pinned.copyWith(alerts: true));
+      expect(d.islandFrames.last.start, isNotNull);
+      expect(d.islandFrames.last.speak, false);
+      await update(pinned);
+      expect(d.islandFrames.last.start, isNull);
+      expect(d.islandFrames.last.settings.pinned, true);
+      sites.respond = (_) => available;
+      await c.refreshWebsite();
+      expect(d.islandFrames, hasLength(3));
+      await update(pinned.copyWith(fields: {IslandField.clock}));
+      expect(c.downloadTraffic, isNull);
+    },
+  );
+
+  test('silent alerts never request speech', () async {
+    final (c, d, _, sites) = await start(
+      const ModeSettings(
+        island: IslandSettings(alerts: true, speech: false),
+        manual: MonitorMode.game,
+      ),
+    );
+    await c.refreshWebsite();
+    await c.refreshWebsite();
+    sites.respond = (_) => available;
+    await c.refreshWebsite();
+    expect(d.islandFrames, hasLength(3));
+    expect(d.islandFrames.any((frame) => frame.speak), false);
+  });
 
   test('upload and download deltas handle counter resets independently', () {
     final meter = DownloadMeter();

@@ -77,6 +77,35 @@ std::wstring FromUtf8(const std::string& text) {
   return wide;
 }
 
+IslandOptions ReadIslandOptions(const flutter::EncodableMap& map) {
+  const auto get = [&map](const char* key) -> const Value& {
+    static const Value empty;
+    const auto it = map.find(Value(key));
+    return it == map.end() ? empty : it->second;
+  };
+  const auto flag = [&get](const char* key) {
+    const auto* value = std::get_if<bool>(&get(key));
+    return value && *value;
+  };
+  IslandOptions options;
+  options.alerts = flag("alerts");
+  options.pinned = flag("pinned");
+  options.animations = flag("animations");
+  options.speech = flag("speech");
+  options.announce = flag("announce");
+  options.since = get("since").TryGetLongValue().value_or(0);
+  options.duration = get("duration").TryGetLongValue().value_or(-1);
+  if (const auto* text = std::get_if<std::string>(&get("text"))) {
+    if (text->size() <= 96) options.text = FromUtf8(*text);
+  }
+  if (const auto* fields = std::get_if<flutter::EncodableList>(&get("fields"))) {
+    for (const auto& item : *fields) {
+      if (const auto* name = std::get_if<std::string>(&item)) options.fields.insert(*name);
+    }
+  }
+  return options;
+}
+
 // Visit only matching processes in the current Windows session. No paths,
 // commands, or process IDs are returned to the Flutter application.
 template <class Accept, class Visit>
@@ -301,6 +330,23 @@ DesktopBridge::DesktopBridge(HWND window, flutter::BinaryMessenger* messenger)
       result->Success();
     } else if (method == "pickGame" || method == "pickWallpaper") {
       PickFile(window_, method == "pickGame", *result);
+    } else if (method == "configureIsland") {
+      const auto* args = call.arguments() ?
+          std::get_if<flutter::EncodableMap>(call.arguments()) : nullptr;
+      if (args && island_.Configure(ReadIslandOptions(*args))) result->Success();
+      else result->Error("island", "Could not configure network island.");
+    } else if (method == "previewIsland") {
+      if (island_.Preview()) result->Success();
+      else result->Error("island", "Could not preview network island.");
+    } else if (method == "islandTraffic") {
+      const auto* lines = call.arguments() ?
+          std::get_if<flutter::EncodableList>(call.arguments()) : nullptr;
+      if (lines && lines->size() == 2) {
+        const auto* down = std::get_if<std::string>(&(*lines)[0]);
+        const auto* up = std::get_if<std::string>(&(*lines)[1]);
+        if (down && up) island_.Traffic(FromUtf8(*down), FromUtf8(*up));
+      }
+      result->Success();
     } else if (method == "trafficOverlay") {
       const auto* lines = call.arguments() ?
           std::get_if<flutter::EncodableList>(call.arguments()) : nullptr;
