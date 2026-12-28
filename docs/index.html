@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#ffffff">
+  <meta name="description" content="AutoLink 是开源的 Windows 校园网连接助手，支持深澜 pro 门户、多站检测、自动重连、连接回放与灵动岛提醒。">
+  <meta property="og:image" content="https://blxiefox.github.io/AutoLink/assets/campus.webp">
+  <title>AutoLink · 校园网连接助手</title>
+  <link rel="icon" href="assets/mark.svg">
+  <link rel="stylesheet" href="style.css">
+  <script defer src="app.js"></script>
+</head>
+<body>
+  <svg class="icons" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><defs>
+    <symbol id="arrow" viewBox="0 0 24 24"><path d="M3 12h17m-7-7 7 7-7 7"/></symbol>
+    <symbol id="angle" viewBox="0 0 24 24"><path d="m8 5 7 7-7 7"/></symbol>
+    <symbol id="win" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M1 3.8 10 2.5V11H1zM12 2.2 23 .6V11H12zM1 13h9v8.5L1 20.2zm11 0h11v10.4l-11-1.6z"/></symbol>
+    <symbol id="play" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M7 4 20 12 7 20z"/></symbol>
+    <symbol id="cross" viewBox="0 0 24 24"><path d="M4 4 20 20M4 20 20 4"/></symbol>
+    <symbol id="menu" viewBox="0 0 24 24"><path d="M2 5h20M2 12h20M8 19h14"/></symbol>
+    <symbol id="github" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M12 .7a11.5 11.5 0 0 0-3.64 22.4c.58.1.79-.25.79-.56v-2.16c-3.2.69-3.87-1.36-3.87-1.36-.52-1.33-1.28-1.68-1.28-1.68-1.05-.72.08-.7.08-.7 1.15.09 1.77 1.19 1.77 1.19 1.03 1.76 2.7 1.25 3.36.96.11-.74.4-1.25.73-1.54-2.56-.29-5.25-1.28-5.25-5.69 0-1.26.45-2.29 1.19-3.1-.12-.29-.51-1.46.11-3.05 0 0 .97-.31 3.16 1.18a10.95 10.95 0 0 1 5.76 0c2.2-1.49 3.16-1.18 3.16-1.18.63 1.59.24 2.76.12 3.05.74.81 1.18 1.84 1.18 3.1 0 4.42-2.7 5.39-5.26 5.68.42.36.78 1.06.78 2.14v3.16c0 .31.21.67.8.56A11.5 11.5 0 0 0 12 .7Z"/></symbol>
+  </defs></svg>
+  <div class="curtain" aria-hidden="true"><img src="assets/mark.svg" alt=""><i></i></div>
+  <header>
+    <a class="brand" href="#home"><img src="assets/mark.svg" alt="">AutoLink</a>
+    <nav aria-label="导航">
+      <a href="#home">首页</a><a href="#features">功能一览</a><a href="#island">灵动岛</a><a href="#guide">使用指南</a><a href="#download">下载</a>
+    </nav>
+    <div class="tools">
+      <button type="button" id="sound" title="开启交互音效" aria-label="开启交互音效" aria-pressed="false"><i></i><i></i><i></i><i></i><i></i></button>
+      <a class="github" href="https://github.com/BLxieFox/AutoLink" target="_blank" rel="noopener" aria-label="打开 GitHub 仓库"><svg><use href="#github"/></svg>GitHub</a>
+      <button id="toggle" aria-label="打开导航" aria-expanded="false"><svg><use href="#menu"/></svg></button>
+    </div>
+  </header>
+  <main>
+    <section id="home" class="active" aria-label="首页">
+      <div class="scene"><img src="assets/campus.webp" alt="" fetchpriority="high"></div>
+      <div class="veil"></div>
+      <div class="motes" aria-hidden="true"></div>
+      <div class="hero">
+        <div class="eyebrow enter"><i></i> CAMPUS NETWORK <b></b> <span data-version>v2.0.0</span></div>
+        <h1 class="enter">AutoLink</h1>
+        <h2 class="enter">校园网连接助手</h2>
+        <p class="enter">实时监测，断网自动重连。让校园网少一点打扰。</p>
+        <div class="actions enter">
+          <a class="primary" href="#download"><svg><use href="#win"/></svg>立即下载<svg><use href="#arrow"/></svg></a>
+          <button class="film"><span><svg><use href="#play"/></svg></span>观看宣传片</button>
+        </div>
+      </div>
+      <div class="teaser enter">
+        <a href="#features" id="peek"><img src="assets/pin.webp" alt=""><span><small>功能速览</small><b>回看最近 900 轮检测</b></span></a>
+        <button data-shift="-1" aria-label="上一项功能"><svg class="back"><use href="#angle"/></svg></button>
+        <button data-shift="1" aria-label="下一项功能"><svg><use href="#angle"/></svg></button>
+      </div>
+      <div class="edition" aria-hidden="true"><div></div>AUTOLINK &nbsp; // &nbsp; WIN64</div>
+    </section>
+    <section id="features" class="paper" inert aria-label="功能一览">
+      <div class="spread">
+        <div class="intro enter">
+          <div class="eyebrow"><i></i>02 &nbsp; / &nbsp; FEATURES</div>
+          <h2>功能一览</h2>
+          <div class="feature-list" role="group" aria-label="选择功能">
+            <button aria-pressed="true"><small>01</small>连接总览</button>
+            <button aria-pressed="false"><small>02</small>连接回放</button>
+            <button aria-pressed="false"><small>03</small>断网复盘</button>
+            <button aria-pressed="false"><small>04</small>游戏模式</button>
+            <button aria-pressed="false"><small>05</small>外观主题</button>
+          </div>
+        </div>
+        <div class="showcase enter">
+          <button class="capture" aria-label="放大软件截图"><img id="shot" src="assets/white.webp" alt="连接总览界面"><span>＋</span></button>
+          <p id="description" aria-live="polite"></p>
+        </div>
+      </div>
+    </section>
+    <section id="island" inert aria-label="灵动岛">
+      <div class="scene"><img src="assets/dusk.webp" alt=""></div>
+      <div class="motes" aria-hidden="true"></div>
+      <div class="island-content enter">
+        <div class="eyebrow"><i></i>03 &nbsp; / &nbsp; LIVE ISLAND</div>
+        <h2>灵动岛</h2>
+        <p>把网速留在屏幕上方。断网、恢复和模式切换，静音提醒。</p>
+        <div class="demo"><div class="capsule" aria-live="polite"></div></div>
+        <div class="states" role="group" aria-label="切换灵动岛演示">
+          <button aria-pressed="true">常驻网速</button><button aria-pressed="false">断网预警</button><button aria-pressed="false">恢复连接</button><button aria-pressed="false">游戏模式</button>
+        </div>
+        <small>效果演示 · 数据为模拟值</small>
+      </div>
+    </section>
+    <section id="guide" class="paper" inert aria-label="使用指南">
+      <div class="spread">
+        <div class="intro enter">
+          <div class="eyebrow"><i></i>04 &nbsp; / &nbsp; QUICK START</div>
+          <h2>使用指南</h2>
+          <a class="inline" href="https://github.com/BLxieFox/AutoLink#readme" target="_blank" rel="noopener">完整文档 <svg><use href="#arrow"/></svg></a>
+        </div>
+        <div class="questions enter">
+          <details open><summary>我的学校能使用吗？</summary><p>AutoLink 适配深澜 pro 校园网门户的普通账号密码登录。如果学校要求验证码、扫码、短信、统一身份认证或专用客户端，请使用学校指定的登录方式。</p></details>
+          <details><summary>第一次使用，如何连接？</summary><p>先连上学校的 Wi-Fi，在「连接总览 → 配置门户」填入学校提供的完整登录地址（含 ac_id）。优先使用 HTTPS。再到「校园账号 → 添加账号」填写完整账号和密码，点击「验证并保存」。验证会实际登录。</p></details>
+          <details><summary>断网后怎样自动重连？</summary><p>配置好校园门户，开启「自动恢复连接」。连续两轮所有站点都不可达时，程序会按条件尝试重连 Wi-Fi，必要时再认证。日常模式下，大流量下载时的超时还会复核。恢复时间取决于实际网络环境。</p></details>
+          <details><summary>怎样自动切换游戏模式？</summary><p>按 Ctrl + K，搜索「从 Steam 选择游戏」，找到已安装游戏并勾选进程。游戏启动时自动切换，最后一个匹配进程退出后恢复原先设置。</p></details>
+          <details><summary>怎样设置灵动岛和后台运行？</summary><p>在「连接设置 → 灵动岛」分别打开常驻显示、断网预警或模式切换提示。关闭主窗口后，程序仍在托盘监测。彻底退出请右键托盘图标选择退出。</p></details>
+        </div>
+      </div>
+    </section>
+    <section id="download" inert aria-label="下载">
+      <div class="scene"><img src="assets/campus.webp" alt=""></div><div class="veil"></div>
+      <div class="download-content enter">
+        <div class="eyebrow"><i></i>05 &nbsp; / &nbsp; DOWNLOAD</div>
+        <h2>下载 AutoLink</h2>
+        <p><strong data-version>v2.0.0</strong> &nbsp; / &nbsp; Windows x64 &nbsp; / &nbsp; 开源免费</p>
+        <div class="packages">
+          <a id="setup" class="primary" href="https://github.com/BLxieFox/AutoLink/releases/download/v2.0.0/AutoLink-Setup-2.0.0-Windows-x64.exe"><svg><use href="#win"/></svg>安装版 <small>10.6 MB</small><svg><use href="#arrow"/></svg></a>
+          <a id="portable" class="primary" href="https://github.com/BLxieFox/AutoLink/releases/download/v2.0.0/AutoLink-Windows-x64.zip">便携版 ZIP <small>12.3 MB</small><svg><use href="#arrow"/></svg></a>
+        </div>
+        <p class="note">安装版无需管理员权限。便携版请先完整解压。<br>安装包未签名，可对照 SHA-256 校验。</p>
+        <div class="more"><a class="inline" href="https://github.com/BLxieFox/AutoLink/releases/latest" target="_blank" rel="noopener">版本说明 <svg><use href="#arrow"/></svg></a>
+          <a id="checksum" class="inline" href="https://github.com/BLxieFox/AutoLink/releases/download/v2.0.0/AutoLink-Setup-2.0.0-Windows-x64.exe.sha256">校验文件 <svg><use href="#arrow"/></svg></a></div>
+      </div>
+      <a class="license" href="https://github.com/BLxieFox/AutoLink/blob/main/LICENSE">© BLxieFox &nbsp; / &nbsp; MIT License</a>
+    </section>
+  </main>
+  <aside aria-label="快速翻页"></aside>
+  <a id="scroll" href="#features" aria-label="下一屏"><span>SCROLL DOWN</span><svg><use href="#angle"/></svg></a>
+  <dialog aria-label="媒体预览"><button id="close" aria-label="关闭"><svg><use href="#cross"/></svg></button><div id="media"></div></dialog>
+</body>
+</html>
